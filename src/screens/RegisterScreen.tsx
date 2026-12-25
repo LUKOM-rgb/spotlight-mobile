@@ -13,7 +13,7 @@ import { ScreenWrapper } from '../components/ScreenWrapper';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { AuthStackParamList } from '../navigation/types';
-import { extractApiError } from '../utils/errors';
+import { mensagemDeErro } from '../utils/errors';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
@@ -35,23 +35,28 @@ export function RegisterScreen({ navigation }: Props) {
       return;
     }
 
+    if (numeroTelemovel.trim() && !/^\d{9}$/.test(numeroTelemovel.trim())) {
+      setErrorMessage('O número de telemóvel tem de ter exatamente 9 dígitos.');
+      return;
+    }
+
     try {
       setErrorMessage('');
       setSuccessMessage('');
       setIsLoading(true);
-      await register({
+      const porConfirmar = await register({
         nome_utilizador: nomeUtilizador,
         email,
         numero_telemovel: numeroTelemovel,
         password,
       });
-      setSuccessMessage('Conta criada com sucesso! A redirecionar para o login...');
-      setTimeout(() => {
-        navigation.replace('Login');
-      }, 1500);
+      // Sem confirmação de email, a sessão começa logo e a navegação muda sozinha.
+      if (porConfirmar) {
+        setSuccessMessage('Conta criada! Abre o link que enviámos para o teu email e faz login.');
+      }
     } catch (err) {
       setErrorMessage(
-        extractApiError(err, 'Erro ao criar conta. Verifique os dados introduzidos.'),
+        mensagemDeErro(err, 'Erro ao criar conta. Verifique os dados introduzidos.'),
       );
     } finally {
       setIsLoading(false);
@@ -59,7 +64,11 @@ export function RegisterScreen({ navigation }: Props) {
   };
 
   return (
-    <ScreenWrapper keyboardAware contentStyle={styles.container}>
+    <ScreenWrapper
+      keyboardAware
+      contentStyle={styles.container}
+      backgroundColor={palette.authBackground}
+    >
       <View
         style={[
           styles.card,
@@ -72,7 +81,7 @@ export function RegisterScreen({ navigation }: Props) {
             style={styles.logo}
             resizeMode="contain"
           />
-          <Text style={[styles.title, { color: palette.tealText }]}>SPOTLIGHT REGISTO</Text>
+          <Text style={[styles.title, { color: palette.heading }]}>SPOTLIGHT REGISTO</Text>
         </View>
 
         {errorMessage ? (
@@ -109,7 +118,7 @@ export function RegisterScreen({ navigation }: Props) {
               styles.input,
               {
                 backgroundColor: palette.inputBg,
-                borderColor: palette.primary,
+                borderColor: palette.heading,
                 color: palette.text,
               },
             ]}
@@ -129,7 +138,7 @@ export function RegisterScreen({ navigation }: Props) {
               styles.input,
               {
                 backgroundColor: palette.inputBg,
-                borderColor: palette.primary,
+                borderColor: palette.heading,
                 color: palette.text,
               },
             ]}
@@ -149,7 +158,7 @@ export function RegisterScreen({ navigation }: Props) {
               styles.input,
               {
                 backgroundColor: palette.inputBg,
-                borderColor: palette.primary,
+                borderColor: palette.heading,
                 color: palette.text,
               },
             ]}
@@ -169,7 +178,7 @@ export function RegisterScreen({ navigation }: Props) {
               styles.input,
               {
                 backgroundColor: palette.inputBg,
-                borderColor: palette.primary,
+                borderColor: palette.heading,
                 color: palette.text,
               },
             ]}
@@ -181,7 +190,7 @@ export function RegisterScreen({ navigation }: Props) {
           disabled={isLoading}
           style={[
             styles.submitBtn,
-            { backgroundColor: palette.primary, opacity: isLoading ? 0.6 : 1 },
+            { backgroundColor: palette.action, opacity: isLoading ? 0.6 : 1 },
           ]}
         >
           {isLoading ? (

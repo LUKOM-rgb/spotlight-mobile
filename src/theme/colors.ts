@@ -10,6 +10,10 @@ export interface ThemePalette {
   textMuted: string;
   primary: string;
   primaryDark: string;
+  // Botões e títulos em teal, como na web.
+  action: string;
+  heading: string;
+  authBackground: string;
   accent: string;
   accentSoft: string;
   tealText: string;
@@ -35,6 +39,9 @@ export const lightPalette: ThemePalette = {
   textMuted: '#6B7280',
   primary: '#40798C',
   primaryDark: '#0B2027',
+  action: '#0D9488',
+  heading: '#2DD4BF',
+  authBackground: '#FFFBEB',
   accent: '#5B9A8B',
   accentSoft: 'rgba(125, 211, 192, 0.25)',
   tealText: '#0D9488',
@@ -60,6 +67,9 @@ export const darkPalette: ThemePalette = {
   textMuted: '#94A3B8',
   primary: '#14B8A6',
   primaryDark: '#0F766E',
+  action: '#0F766E',
+  heading: '#5EEAD4',
+  authBackground: '#0F172A',
   accent: '#2DD4BF',
   accentSoft: 'rgba(20, 184, 166, 0.18)',
   tealText: '#5EEAD4',

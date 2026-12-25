@@ -5,8 +5,9 @@ Versão mobile da aplicação **SpotLight** desenvolvida em **React Native**, **
 ## Estrutura Principal
 
 - `App.tsx` — Entrypoint com `SafeAreaProvider`, `ThemeProvider` e `AuthProvider`
-- `src/api/client.ts` — Cliente Axios com injeção automática de JWT (`AsyncStorage`)
-- `src/config/apiConfig.ts` — Deteção automática do IP do servidor Expo em rede local + URL configurável
+- `src/api/supabase.ts` — Cliente Supabase, com a sessão guardada em `AsyncStorage`
+- `src/api/spotlight.ts` — Todos os pedidos à base de dados
+- `supabase/migrations/` — Tabelas, permissões (RLS) e regras de negócio em SQL
 - `src/context/AuthContext.tsx` e `src/context/ThemeContext.tsx` — Gestão de autenticação e modo claro/escuro
 - `src/navigation/AppNavigator.tsx` — Navegação por Stack + Bottom Tabs por cargo (`utilizador`, `artista`, `admin`)
 - `src/screens/`:
@@ -18,14 +19,20 @@ Versão mobile da aplicação **SpotLight** desenvolvida em **React Native**, **
   - `ProfileScreen.tsx`
   - `AdminPanelScreen.tsx`
 
+## Configuração do Supabase
+
+1. Num projeto Supabase vazio, executa `supabase/migrations/20261225000000_inicial.sql` no **SQL Editor**.
+2. Opcional: gera os dados antigos com `node supabase/gerar-dados.cjs <dump.sql>` e executa o `supabase/dados.sql` resultante. Tem dados pessoais e está fora do git.
+3. Cria um ficheiro `.env` com:
+   ```
+   EXPO_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
+   EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+   ```
+
+Nunca uses aqui a `secret key` / `service_role`: tudo o que começa por `EXPO_PUBLIC_` fica visível na app.
+
 ## Como Executar com Expo Go
 
-1. Garante que o backend em `../project-spotlight/backend` está a correr:
-   - Se fores testar num **telemóvel físico com Expo Go**, define `HOST=0.0.0.0` no `.env` do backend para aceitar ligações na rede local (além de estar ligado à VPN/rede necessária para a base de dados MySQL).
-2. Entra na pasta mobile e inicia o servidor Expo:
-   ```bash
-   cd spotlight-mobile
-   npx expo start
-   ```
+1. `npm install`
+2. `npx expo start`
 3. Lê o QR Code com a app **Expo Go** (Android ou iOS).
-4. Caso o URL automático da API não coincida com o IP do teu computador, podes ajustá-lo diretamente no botão **API** no ecrã de Login ou nas **Definições da App** no Perfil (ou via `EXPO_PUBLIC_API_URL` num ficheiro `.env`).

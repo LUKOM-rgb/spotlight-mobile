@@ -18,6 +18,7 @@ interface ScreenWrapperProps {
   onRefresh?: () => void;
   contentStyle?: ViewStyle;
   keyboardAware?: boolean;
+  backgroundColor?: string;
 }
 
 export function ScreenWrapper({
@@ -27,6 +28,7 @@ export function ScreenWrapper({
   onRefresh,
   contentStyle,
   keyboardAware = false,
+  backgroundColor,
 }: ScreenWrapperProps) {
   const { palette } = useTheme();
 
@@ -55,7 +57,7 @@ export function ScreenWrapper({
 
   return (
     <SafeAreaView
-      style={[styles.safe, { backgroundColor: palette.background }]}
+      style={[styles.safe, { backgroundColor: backgroundColor ?? palette.background }]}
       edges={['top', 'left', 'right']}
     >
       {keyboardAware ? (

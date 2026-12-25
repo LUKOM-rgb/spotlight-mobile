@@ -4,21 +4,22 @@ import { CompositeScreenProps } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
-import api from '../api/client';
+import {
+  deixarDeSeguir,
+  listarArtistas,
+  listarCategorias,
+  listarReservas,
+  seguir,
+} from '../api/spotlight';
 import { AppHeader } from '../components/AppHeader';
+import { Pagination } from '../components/Pagination';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SelectModal, SelectOption } from '../components/SelectModal';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { MainTabParamList, RootStackParamList } from '../navigation/types';
-import {
-  Categoria,
-  getArtistIdFromUser,
-  getArtistProfile,
-  Reserva,
-  Utilizador,
-} from '../types/models';
-import { extractApiError } from '../utils/errors';
+import { ArtistaLista, Categoria, Reserva } from '../types/models';
+import { mensagemDeErro } from '../utils/errors';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Artistas'>,
@@ -33,7 +34,7 @@ export function ArtistasScreen({ navigation }: Props) {
   const { palette } = useTheme();
   const { user } = useAuth();
 
-  const [artistsList, setArtistsList] = useState<Utilizador[]>([]);
+  const [artistsList, setArtistsList] = useState<ArtistaLista[]>([]);
   const [categoriesList, setCategoriesList] = useState<Categoria[]>([]);
   const [reservationsList, setReservationsList] = useState<Reserva[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,16 +46,16 @@ export function ArtistasScreen({ navigation }: Props) {
 
   const loadData = useCallback(async () => {
     try {
-      const [resArtists, resCategories, resReservas] = await Promise.all([
-        api.get<{ data: Utilizador[] }>('/artistas'),
-        api.get<{ data: Categoria[] }>('/categorias'),
-        api.get<{ data: Reserva[] }>('/reservas'),
+      const [artistas, categorias, reservas] = await Promise.all([
+        listarArtistas(),
+        listarCategorias(),
+        listarReservas(),
       ]);
-      setArtistsList(resArtists.data?.data ?? []);
-      setCategoriesList(resCategories.data?.data ?? []);
-      setReservationsList(resReservas.data?.data ?? []);
+      setArtistsList(artistas);
+      setCategoriesList(categorias);
+      setReservationsList(reservas);
     } catch (err) {
-      Alert.alert('Erro', extractApiError(err, 'Não foi possível carregar os artistas.'));
+      Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível carregar os artistas.'));
     } finally {
       setLoading(false);
     }
@@ -97,29 +98,19 @@ export function ArtistasScreen({ navigation }: Props) {
     return cat ? cat.nome_categoria : 'N/A';
   };
 
-  const getReservationsCount = (artistaId?: number) => {
-    if (!artistaId) return 0;
-    return reservationsList.filter((r) => r.id_artista === artistaId).length;
-  };
+  const getReservationsCount = (artistaId: number) =>
+    reservationsList.filter((r) => r.id_artista === artistaId).length;
 
   const processedArtists = useMemo(() => {
     let result = [...artistsList];
 
     if (selectedCategory !== '') {
-      result = result.filter((artist) => {
-        const artObj = getArtistProfile(artist);
-        return artObj && artObj.categoria_id === selectedCategory;
-      });
+      result = result.filter((artist) => artist.categoria_id === selectedCategory);
     }
 
     result.sort((a, b) => {
-      const artA = getArtistProfile(a);
-      const artB = getArtistProfile(b);
-      const followersA = artA?.Seguidors?.length ?? 0;
-      const followersB = artB?.Seguidors?.length ?? 0;
-
-      if (sortBy === 'followersDesc') return followersB - followersA;
-      if (sortBy === 'followersAsc') return followersA - followersB;
+      if (sortBy === 'followersDesc') return b.total_seguidores - a.total_seguidores;
+      if (sortBy === 'followersAsc') return a.total_seguidores - b.total_seguidores;
       return a.nome_utilizador.localeCompare(b.nome_utilizador);
     });
 
@@ -133,83 +124,31 @@ export function ArtistasScreen({ navigation }: Props) {
     return processedArtists.slice(start, start + ITEMS_PER_PAGE);
   }, [processedArtists, currentPage]);
 
-  const isFollowing = (artist: Utilizador): boolean => {
-    if (!user) return false;
-    const artObj = getArtistProfile(artist);
-    return Boolean(artObj?.Seguidors?.some((s) => s.id_utilizador === user.id_utilizador));
-  };
-
-  const handleToggleFollow = async (artist: Utilizador) => {
-    if (!user) {
-      Alert.alert('Sessão necessária', 'Inicia sessão para seguires artistas.');
-      return;
-    }
-
-    const artObj = getArtistProfile(artist);
-    if (!artObj) return;
-
-    const currentlyFollowing = isFollowing(artist);
-
+  const handleToggleFollow = async (artist: ArtistaLista) => {
+    const { id_artista, a_seguir } = artist;
     try {
-      if (currentlyFollowing) {
-        await api.delete(`/seguidores/${artObj.id_artista}`);
-        setArtistsList((prev) =>
-          prev.map((item) => {
-            if (item.id_utilizador !== artist.id_utilizador) return item;
-            const profile = getArtistProfile(item);
-            if (!profile) return item;
-            const updatedSeguidors = (profile.Seguidors ?? []).filter(
-              (s) => s.id_utilizador !== user.id_utilizador,
-            );
-            return {
-              ...item,
-              Artistum: item.Artistum
-                ? { ...item.Artistum, Seguidors: updatedSeguidors }
-                : item.Artistum,
-              Artista: item.Artista
-                ? { ...item.Artista, Seguidors: updatedSeguidors }
-                : item.Artista,
-            };
-          }),
-        );
-      } else {
-        await api.post('/seguidores', {
-          id_utilizador: user.id_utilizador,
-          id_artista: artObj.id_artista,
-        });
-        setArtistsList((prev) =>
-          prev.map((item) => {
-            if (item.id_utilizador !== artist.id_utilizador) return item;
-            const profile = getArtistProfile(item);
-            if (!profile) return item;
-            const updatedSeguidors = [
-              ...(profile.Seguidors ?? []),
-              { id_utilizador: user.id_utilizador },
-            ];
-            return {
-              ...item,
-              Artistum: item.Artistum
-                ? { ...item.Artistum, Seguidors: updatedSeguidors }
-                : item.Artistum,
-              Artista: item.Artista
-                ? { ...item.Artista, Seguidors: updatedSeguidors }
-                : item.Artista,
-            };
-          }),
-        );
-      }
+      await (a_seguir ? deixarDeSeguir(id_artista) : seguir(id_artista));
+      setArtistsList((prev) =>
+        prev.map((item) =>
+          item.id_artista === id_artista
+            ? {
+                ...item,
+                a_seguir: !a_seguir,
+                total_seguidores: item.total_seguidores + (a_seguir ? -1 : 1),
+              }
+            : item,
+        ),
+      );
     } catch (err) {
-      Alert.alert('Erro', extractApiError(err, 'Erro ao tentar seguir o artista.'));
+      Alert.alert('Erro', mensagemDeErro(err, 'Erro ao tentar seguir o artista.'));
     }
   };
-
-  const myArtistId = user ? getArtistIdFromUser(user) : null;
 
   return (
     <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh}>
       <AppHeader title="Artistas" subtitle={`${processedArtists.length} registados`} />
 
-      <Text style={[styles.pageHeading, { color: palette.tealText }]}>ARTISTAS</Text>
+      <Text style={[styles.pageHeading, { color: palette.heading }]}>ARTISTAS</Text>
 
       <View
         style={[
@@ -255,12 +194,9 @@ export function ArtistasScreen({ navigation }: Props) {
       ) : (
         <View style={styles.list}>
           {paginatedArtists.map((artist) => {
-            const artObj = getArtistProfile(artist);
-            const artistId = artObj?.id_artista;
-            const followersCount = artObj?.Seguidors?.length ?? 0;
-            const reservasCount = getReservationsCount(artistId);
-            const following = isFollowing(artist);
-            const isSelf = artistId !== undefined && artistId === myArtistId;
+            const followersCount = artist.total_seguidores;
+            const following = artist.a_seguir;
+            const isSelf = artist.id_artista === user?.id_artista;
 
             return (
               <View
@@ -279,7 +215,7 @@ export function ArtistasScreen({ navigation }: Props) {
                       {artist.nome_utilizador}
                     </Text>
                     <Text style={[styles.artistCat, { color: palette.textMuted }]} numberOfLines={1}>
-                      {getCategoryName(artObj?.categoria_id)} · {followersCount}{' '}
+                      {getCategoryName(artist.categoria_id)} · {followersCount}{' '}
                       {followersCount === 1 ? 'seguidor' : 'seguidores'}
                     </Text>
                   </View>
@@ -287,25 +223,25 @@ export function ArtistasScreen({ navigation }: Props) {
 
                 <View style={styles.artistActions}>
                   <Pressable
-                    onPress={() => {
-                      if (artistId) {
-                        navigation.navigate('ArtistReservations', {
-                          id_artista: artistId,
-                          artistName: artist.nome_utilizador,
-                        });
-                      }
-                    }}
+                    onPress={() =>
+                      navigation.navigate('ArtistReservations', {
+                        id_artista: artist.id_artista,
+                        artistName: artist.nome_utilizador,
+                      })
+                    }
+                    accessibilityLabel={`Ver reservas de ${artist.nome_utilizador}`}
                     style={[styles.reservasBadge, { backgroundColor: palette.accentSoft }]}
                   >
                     <Ionicons name="calendar-outline" size={14} color={palette.tealText} />
                     <Text style={{ color: palette.tealText, fontWeight: '700', fontSize: 12 }}>
-                      {reservasCount}
+                      {getReservationsCount(artist.id_artista)}
                     </Text>
                   </Pressable>
 
                   {!isSelf ? (
                     <Pressable
                       onPress={() => handleToggleFollow(artist)}
+                      accessibilityLabel={following ? 'Deixar de seguir' : 'Seguir'}
                       style={[
                         styles.followBtn,
                         {
@@ -327,43 +263,7 @@ export function ArtistasScreen({ navigation }: Props) {
         </View>
       )}
 
-      {totalPages > 1 ? (
-        <View style={styles.pagination}>
-          <Pressable
-            onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
-            style={[
-              styles.pageBtn,
-              {
-                backgroundColor: palette.card,
-                borderColor: palette.border,
-                opacity: currentPage === 1 ? 0.45 : 1,
-              },
-            ]}
-          >
-            <Ionicons name="chevron-back" size={18} color={palette.text} />
-          </Pressable>
-
-          <Text style={[styles.pageLabel, { color: palette.textSecondary }]}>
-            Página {currentPage} de {totalPages}
-          </Text>
-
-          <Pressable
-            onPress={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            disabled={currentPage === totalPages}
-            style={[
-              styles.pageBtn,
-              {
-                backgroundColor: palette.card,
-                borderColor: palette.border,
-                opacity: currentPage === totalPages ? 0.45 : 1,
-              },
-            ]}
-          >
-            <Ionicons name="chevron-forward" size={18} color={palette.text} />
-          </Pressable>
-        </View>
-      ) : null}
+      <Pagination page={currentPage} total={totalPages} onChange={setCurrentPage} />
     </ScreenWrapper>
   );
 }
@@ -448,24 +348,5 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  pagination: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-    marginTop: 18,
-  },
-  pageBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pageLabel: {
-    fontSize: 13,
-    fontWeight: '600',
   },
 });

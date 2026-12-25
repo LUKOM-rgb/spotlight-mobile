@@ -4,32 +4,43 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
-import api from '../api/client';
-import { DateTimeField } from '../components/DateTimeField';
+import {
+  atualizarEstadoOcorrencia,
+  decidirLicenca,
+  listarArtistas,
+  listarCategorias,
+  listarOcorrencias,
+  listarReservas,
+  listarUtilizadores,
+  removerArtista,
+  removerUtilizador,
+} from '../api/spotlight';
+import { Alerta } from '../components/Alerta';
+import { FormField } from '../components/FormField';
+import { FormModal } from '../components/FormModal';
+import { GerirSpots } from '../components/GerirSpots';
+import { Pagination } from '../components/Pagination';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SelectModal, SelectOption } from '../components/SelectModal';
 import { useTheme } from '../context/ThemeContext';
 import { RootStackParamList } from '../navigation/types';
 import {
+  ArtistaLista,
   Categoria,
-  getArtistIdFromUser,
-  getArtistProfile,
+  EstadoLicenca,
   Ocorrencia,
   OcorrenciaEstado,
   Reserva,
-  Spot,
   UserRole,
   Utilizador,
 } from '../types/models';
-import { extractApiError } from '../utils/errors';
+import { mensagemDeErro } from '../utils/errors';
 import { formatDatePt } from '../utils/formatters';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'AdminPanel'>;
@@ -43,16 +54,24 @@ const ESTADO_OPTIONS: SelectOption<OcorrenciaEstado>[] = [
   { label: 'Resolvida', value: 'resolvida' },
 ];
 
+const LICENCA_OPTIONS: SelectOption<EstadoLicenca | ''>[] = [
+  { label: 'Todas as licenças', value: '' },
+  { label: 'Pendentes', value: 'pendente' },
+  { label: 'Aprovadas', value: 'aprovada' },
+  { label: 'Rejeitadas', value: 'rejeitada' },
+  { label: 'Revogadas', value: 'revogada' },
+];
+
 export function AdminPanelScreen(_props: Props) {
   const { palette } = useTheme();
   const [section, setSection] = useState<AdminSection>('ocorrencias');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
 
   const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([]);
   const [reservas, setReservas] = useState<Reserva[]>([]);
-  const [artists, setArtists] = useState<Utilizador[]>([]);
-  const [spots, setSpots] = useState<Spot[]>([]);
+  const [artists, setArtists] = useState<ArtistaLista[]>([]);
   const [categories, setCategories] = useState<Categoria[]>([]);
   const [users, setUsers] = useState<Utilizador[]>([]);
 
@@ -63,6 +82,7 @@ export function AdminPanelScreen(_props: Props) {
   const [usersPage, setUsersPage] = useState(1);
 
   const [artistCategoryFilter, setArtistCategoryFilter] = useState<number | ''>('');
+  const [licencaFilter, setLicencaFilter] = useState<EstadoLicenca | ''>('');
   const [artistSortBy, setArtistSortBy] = useState<ArtistSort>('followersDesc');
   const [userRoleFilter, setUserRoleFilter] = useState<UserRole | ''>('');
   const [userSortBy, setUserSortBy] = useState<UserSort>('dateDesc');
@@ -73,32 +93,36 @@ export function AdminPanelScreen(_props: Props) {
   const [ocorrenciaFeedback, setOcorrenciaFeedback] = useState('');
   const [ocorrenciaError, setOcorrenciaError] = useState('');
 
-  // Novo Spot Modal
-  const [spotModalOpen, setSpotModalOpen] = useState(false);
-  const [spotLocalizacao, setSpotLocalizacao] = useState('');
-  const [spotLatitude, setSpotLatitude] = useState('');
-  const [spotLongitude, setSpotLongitude] = useState('');
-  const [spotAbertura, setSpotAbertura] = useState('09:00');
-  const [spotFecho, setSpotFecho] = useState('22:00');
-  const [spotError, setSpotError] = useState('');
+  // Decisão sobre uma licença que exige motivo
+  const [decisao, setDecisao] = useState<{
+    artist: ArtistaLista;
+    estado: 'rejeitada' | 'revogada';
+  } | null>(null);
+  const [motivo, setMotivo] = useState('');
+  const [licencaFeedback, setLicencaFeedback] = useState('');
+  const [licencaError, setLicencaError] = useState('');
+
+  const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
-      const [resOc, resRes, resArt, resSpots, resCat, resUsers] = await Promise.all([
-        api.get<{ data: Ocorrencia[] }>('/ocorrencias').catch(() => ({ data: { data: [] } })),
-        api.get<{ data: Reserva[] }>('/reservas').catch(() => ({ data: { data: [] } })),
-        api.get<{ data: Utilizador[] }>('/artistas').catch(() => ({ data: { data: [] } })),
-        api.get<{ data: Spot[] }>('/spots').catch(() => ({ data: { data: [] } })),
-        api.get<{ data: Categoria[] }>('/categorias').catch(() => ({ data: { data: [] } })),
-        api.get<{ data: Utilizador[] }>('/utilizadores').catch(() => ({ data: { data: [] } })),
-      ]);
-      setOcorrencias(resOc.data?.data ?? []);
-      setReservas(resRes.data?.data ?? []);
-      setArtists(resArt.data?.data ?? []);
-      setSpots(resSpots.data?.data ?? []);
-      setCategories(resCat.data?.data ?? []);
-      setUsers(resUsers.data?.data ?? []);
+      setLoadError('');
+      const [novasOcorrencias, novasReservas, artistas, categorias, utilizadores] =
+        await Promise.all([
+          listarOcorrencias(),
+          listarReservas(),
+          listarArtistas(),
+          listarCategorias(),
+          listarUtilizadores(),
+        ]);
+      setOcorrencias(novasOcorrencias);
+      setReservas(novasReservas);
+      setArtists(artistas);
+      setCategories(categorias);
+      setUsers(utilizadores);
+    } catch (err) {
+      setLoadError(mensagemDeErro(err, 'Erro ao carregar os dados de administração.'));
     } finally {
       setLoading(false);
     }
@@ -110,24 +134,22 @@ export function AdminPanelScreen(_props: Props) {
 
   const onRefresh = async () => {
     setRefreshing(true);
+    // Os spots têm os seus próprios dados: a nova chave volta a carregá-los.
+    setRefreshCount((n) => n + 1);
     await loadAll();
     setRefreshing(false);
   };
 
   useEffect(() => {
     setArtistsPage(1);
-  }, [artistCategoryFilter, artistSortBy]);
+  }, [artistCategoryFilter, licencaFilter, artistSortBy]);
 
   useEffect(() => {
     setUsersPage(1);
   }, [userRoleFilter, userSortBy]);
 
-  const getSpotLocation = (spotId: number) =>
-    spots.find((s) => s.id_spot === spotId)?.localizacao ?? `Spot #${spotId}`;
-
   const getArtistName = (artistaId: number) =>
-    artists.find((a) => getArtistIdFromUser(a) === artistaId)?.nome_utilizador ??
-    `Artista #${artistaId}`;
+    artists.find((a) => a.id_artista === artistaId)?.nome_utilizador ?? `Artista #${artistaId}`;
 
   const getCategoryName = (catId?: number) =>
     categories.find((c) => c.categoria_id === catId)?.nome_categoria ?? `ID: ${catId ?? 'N/A'}`;
@@ -137,9 +159,7 @@ export function AdminPanelScreen(_props: Props) {
     try {
       setSubmitting(true);
       setOcorrenciaError('');
-      await api.patch(`/ocorrencias/${editingOcorrencia.id_ocorrencia}`, {
-        estado_ocorrencia: editingEstado,
-      });
+      await atualizarEstadoOcorrencia(editingOcorrencia.id_ocorrencia, editingEstado);
       setOcorrencias((prev) =>
         prev.map((o) =>
           o.id_ocorrencia === editingOcorrencia.id_ocorrencia
@@ -151,16 +171,37 @@ export function AdminPanelScreen(_props: Props) {
       setOcorrenciaFeedback('Estado atualizado com sucesso!');
       setTimeout(() => setOcorrenciaFeedback(''), 3000);
     } catch (err) {
-      setOcorrenciaError(extractApiError(err, 'Erro ao atualizar estado.'));
+      setOcorrenciaError(mensagemDeErro(err, 'Erro ao atualizar estado.'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDeleteArtist = (artist: Utilizador) => {
-    const artistId = getArtistIdFromUser(artist);
-    if (!artistId) return;
+  const aplicarDecisao = async (
+    artist: ArtistaLista,
+    estado: EstadoLicenca,
+    motivoDecisao?: string,
+  ) => {
+    setLicencaError('');
+    setLicencaFeedback('');
+    setSubmitting(true);
+    try {
+      await decidirLicenca(artist.id_artista, estado, motivoDecisao);
+      setArtists((prev) =>
+        prev.map((a) =>
+          a.id_artista === artist.id_artista ? { ...a, estado_licenca: estado } : a,
+        ),
+      );
+      setDecisao(null);
+      setLicencaFeedback(`Licença de ${artist.nome_utilizador}: ${estado}.`);
+    } catch (err) {
+      setLicencaError(mensagemDeErro(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
+  const handleDeleteArtist = (artist: ArtistaLista) => {
     Alert.alert(
       'Remover Artista',
       `Tem a certeza que deseja remover ${artist.nome_utilizador} da plataforma?`,
@@ -171,10 +212,11 @@ export function AdminPanelScreen(_props: Props) {
           style: 'destructive',
           onPress: async () => {
             try {
-              await api.delete(`/artistas/${artistId}`);
-              setArtists((prev) => prev.filter((a) => getArtistIdFromUser(a) !== artistId));
+              await removerArtista(artist.id_artista);
+              // A conta volta a "utilizador" e as reservas desaparecem: recarrega tudo.
+              await loadAll();
             } catch (err) {
-              Alert.alert('Erro', extractApiError(err, 'Não foi possível remover o artista.'));
+              Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível remover o artista.'));
             }
           },
         },
@@ -193,10 +235,10 @@ export function AdminPanelScreen(_props: Props) {
           style: 'destructive',
           onPress: async () => {
             try {
-              await api.delete(`/utilizadores/${target.id_utilizador}`);
-              setUsers((prev) => prev.filter((u) => u.id_utilizador !== target.id_utilizador));
+              await removerUtilizador(target.id_utilizador);
+              await loadAll();
             } catch (err) {
-              Alert.alert('Erro', extractApiError(err, 'Não foi possível remover o utilizador.'));
+              Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível remover o utilizador.'));
             }
           },
         },
@@ -204,69 +246,22 @@ export function AdminPanelScreen(_props: Props) {
     );
   };
 
-  const handleCreateSpot = async () => {
-    setSpotError('');
-    if (!spotLocalizacao.trim() || !spotLatitude.trim() || !spotLongitude.trim()) {
-      setSpotError('Localização, latitude e longitude são obrigatórios.');
-      return;
-    }
-
-    try {
-      setSubmitting(true);
-      const res = await api.post<{ data: Spot }>('/spots', {
-        localizacao: spotLocalizacao.trim(),
-        latitude: Number(spotLatitude.replace(',', '.')),
-        longitude: Number(spotLongitude.replace(',', '.')),
-        abertura: spotAbertura,
-        fecho: spotFecho,
-      });
-      if (res.data?.data) {
-        setSpots((prev) => [...prev, res.data.data]);
-      }
-      setSpotModalOpen(false);
-      setSpotLocalizacao('');
-      setSpotLatitude('');
-      setSpotLongitude('');
-    } catch (err) {
-      setSpotError(extractApiError(err, 'Erro ao criar spot.'));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDeleteSpot = (spot: Spot) => {
-    Alert.alert('Remover Spot', `Apagar "${spot.localizacao}"?`, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Apagar',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api.delete(`/spots/${spot.id_spot}`);
-            setSpots((prev) => prev.filter((s) => s.id_spot !== spot.id_spot));
-          } catch (err) {
-            Alert.alert('Erro', extractApiError(err, 'Erro ao remover spot.'));
-          }
-        },
-      },
-    ]);
-  };
-
   // Dados processados + paginação
   const processedArtists = useMemo(() => {
     let list = [...artists];
     if (artistCategoryFilter !== '') {
-      list = list.filter((a) => getArtistProfile(a)?.categoria_id === artistCategoryFilter);
+      list = list.filter((a) => a.categoria_id === artistCategoryFilter);
+    }
+    if (licencaFilter !== '') {
+      list = list.filter((a) => a.estado_licenca === licencaFilter);
     }
     list.sort((a, b) => {
-      const fA = getArtistProfile(a)?.Seguidors?.length ?? 0;
-      const fB = getArtistProfile(b)?.Seguidors?.length ?? 0;
-      if (artistSortBy === 'followersDesc') return fB - fA;
-      if (artistSortBy === 'followersAsc') return fA - fB;
+      if (artistSortBy === 'followersDesc') return b.total_seguidores - a.total_seguidores;
+      if (artistSortBy === 'followersAsc') return a.total_seguidores - b.total_seguidores;
       return a.nome_utilizador.localeCompare(b.nome_utilizador);
     });
     return list;
-  }, [artists, artistCategoryFilter, artistSortBy]);
+  }, [artists, artistCategoryFilter, licencaFilter, artistSortBy]);
 
   const processedUsers = useMemo(() => {
     let list = [...users];
@@ -294,46 +289,13 @@ export function AdminPanelScreen(_props: Props) {
   const paginatedUsers = processedUsers.slice((usersPage - 1) * 5, usersPage * 5);
   const usersTotalPages = Math.max(1, Math.ceil(processedUsers.length / 5));
 
-  const sections: { key: AdminSection; label: string; count: number }[] = [
+  const sections: { key: AdminSection; label: string; count?: number }[] = [
     { key: 'ocorrencias', label: 'Ocorrências', count: ocorrencias.length },
     { key: 'reservas', label: 'Reservas', count: reservas.length },
     { key: 'artistas', label: 'Artistas', count: artists.length },
     { key: 'utilizadores', label: 'Utilizadores', count: users.length },
-    { key: 'spots', label: 'Spots', count: spots.length },
+    { key: 'spots', label: 'Spots e regras' },
   ];
-
-  const renderPagination = (page: number, total: number, onChange: (next: number) => void) =>
-    total > 1 ? (
-      <View style={styles.pagination}>
-        <Pressable
-          onPress={() => onChange(Math.max(1, page - 1))}
-          disabled={page === 1}
-          style={[
-            styles.pageBtn,
-            { backgroundColor: palette.card, borderColor: palette.border, opacity: page === 1 ? 0.4 : 1 },
-          ]}
-        >
-          <Ionicons name="chevron-back" size={18} color={palette.text} />
-        </Pressable>
-        <Text style={{ color: palette.textSecondary, fontWeight: '600', fontSize: 13 }}>
-          {page} / {total}
-        </Text>
-        <Pressable
-          onPress={() => onChange(Math.min(total, page + 1))}
-          disabled={page === total}
-          style={[
-            styles.pageBtn,
-            {
-              backgroundColor: palette.card,
-              borderColor: palette.border,
-              opacity: page === total ? 0.4 : 1,
-            },
-          ]}
-        >
-          <Ionicons name="chevron-forward" size={18} color={palette.text} />
-        </Pressable>
-      </View>
-    ) : null;
 
   return (
     <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh}>
@@ -351,8 +313,8 @@ export function AdminPanelScreen(_props: Props) {
               style={[
                 styles.sectionTab,
                 {
-                  backgroundColor: active ? palette.primary : palette.card,
-                  borderColor: active ? palette.primary : palette.border,
+                  backgroundColor: active ? palette.action : palette.card,
+                  borderColor: active ? palette.action : palette.border,
                 },
               ]}
             >
@@ -363,12 +325,15 @@ export function AdminPanelScreen(_props: Props) {
                   fontSize: 13,
                 }}
               >
-                {s.label} ({s.count})
+                {s.label}
+                {s.count === undefined ? '' : ` (${s.count})`}
               </Text>
             </Pressable>
           );
         })}
       </ScrollView>
+
+      <Alerta texto={loadError} />
 
       {loading ? (
         <ActivityIndicator size="large" color={palette.primary} style={{ marginTop: 32 }} />
@@ -377,16 +342,7 @@ export function AdminPanelScreen(_props: Props) {
       {/* OCORRÊNCIAS */}
       {!loading && section === 'ocorrencias' ? (
         <View style={styles.sectionBody}>
-          {ocorrenciaFeedback ? (
-            <View
-              style={[
-                styles.alert,
-                { backgroundColor: palette.successSoft, borderColor: palette.success },
-              ]}
-            >
-              <Text style={{ color: palette.success, fontSize: 13 }}>{ocorrenciaFeedback}</Text>
-            </View>
-          ) : null}
+          <Alerta texto={ocorrenciaFeedback} tipo="sucesso" />
 
           {paginatedOcorrencias.length === 0 ? (
             <Text style={[styles.empty, { color: palette.textMuted }]}>
@@ -450,7 +406,7 @@ export function AdminPanelScreen(_props: Props) {
               );
             })
           )}
-          {renderPagination(ocorrenciasPage, ocorrenciasTotalPages, setOcorrenciasPage)}
+          <Pagination page={ocorrenciasPage} total={ocorrenciasTotalPages} onChange={setOcorrenciasPage} />
         </View>
       ) : null}
 
@@ -465,17 +421,17 @@ export function AdminPanelScreen(_props: Props) {
             paginatedReservas.map((r) => (
               <View
                 key={r.id_reserva}
-                style={[styles.reservaCard, { backgroundColor: palette.primary }]}
+                style={[styles.reservaCard, { backgroundColor: palette.action }]}
               >
                 <Text style={styles.reservaArtist}>{getArtistName(r.id_artista)}</Text>
                 <Text style={styles.reservaMeta}>
-                  {getSpotLocation(r.id_spot)} · {formatDatePt(r.data_evento)} (
+                  {r.spot_local} · {formatDatePt(r.data_evento)} (
                   {r.hora_inicio.slice(0, 5)} - {r.hora_fim.slice(0, 5)})
                 </Text>
               </View>
             ))
           )}
-          {renderPagination(reservasPage, reservasTotalPages, setReservasPage)}
+          <Pagination page={reservasPage} total={reservasTotalPages} onChange={setReservasPage} />
         </View>
       ) : null}
 
@@ -501,6 +457,12 @@ export function AdminPanelScreen(_props: Props) {
               onSelect={setArtistCategoryFilter}
             />
             <SelectModal
+              label="Estado da licença"
+              options={LICENCA_OPTIONS}
+              selectedValue={licencaFilter}
+              onSelect={setLicencaFilter}
+            />
+            <SelectModal
               label="Ordenação"
               options={[
                 { label: 'Mais Seguidores', value: 'followersDesc' as const },
@@ -512,13 +474,22 @@ export function AdminPanelScreen(_props: Props) {
             />
           </View>
 
+          <Alerta texto={licencaFeedback} tipo="sucesso" />
+          <Alerta texto={decisao ? '' : licencaError} />
+
           {paginatedArtists.length === 0 ? (
             <Text style={[styles.empty, { color: palette.textMuted }]}>
               Nenhum artista registado.
             </Text>
           ) : (
             paginatedArtists.map((artist) => {
-              const artObj = getArtistProfile(artist);
+              const estado = artist.estado_licenca;
+              const cor =
+                estado === 'aprovada'
+                  ? palette.success
+                  : estado === 'pendente'
+                    ? palette.warning
+                    : palette.danger;
               return (
                 <View
                   key={artist.id_utilizador}
@@ -533,26 +504,58 @@ export function AdminPanelScreen(_props: Props) {
                         {artist.nome_utilizador}
                       </Text>
                       <Text style={[styles.itemAccent, { color: palette.tealText }]}>
-                        Licença: {artObj?.numero_licenca ?? 'N/A'} ·{' '}
-                        {getCategoryName(artObj?.categoria_id)}
+                        Licença: {artist.numero_licenca ?? 'N/A'} ·{' '}
+                        {getCategoryName(artist.categoria_id)}
                       </Text>
                       <Text style={[styles.itemSub, { color: palette.textMuted }]}>
-                        Validade: {formatDatePt(artObj?.validade_licenca)} · Seguidores:{' '}
-                        {artObj?.Seguidors?.length ?? 0}
+                        Validade: {formatDatePt(artist.validade_licenca)} · Seguidores:{' '}
+                        {artist.total_seguidores}
                       </Text>
                     </View>
+                    {estado !== 'aprovada' ? (
+                      <Pressable
+                        onPress={() => void aplicarDecisao(artist, 'aprovada')}
+                        disabled={submitting}
+                        accessibilityLabel={`Aprovar licença de ${artist.nome_utilizador}`}
+                        style={[styles.iconBtn, { backgroundColor: palette.successSoft }]}
+                      >
+                        <Ionicons name="checkmark" size={18} color={palette.success} />
+                      </Pressable>
+                    ) : null}
+                    {estado === 'pendente' || estado === 'aprovada' ? (
+                      <Pressable
+                        onPress={() => {
+                          setMotivo('');
+                          setLicencaError('');
+                          setDecisao({
+                            artist,
+                            estado: estado === 'pendente' ? 'rejeitada' : 'revogada',
+                          });
+                        }}
+                        accessibilityLabel={`${estado === 'pendente' ? 'Rejeitar' : 'Revogar'} licença de ${artist.nome_utilizador}`}
+                        style={[styles.iconBtn, { backgroundColor: palette.warningSoft }]}
+                      >
+                        <Ionicons name="ban-outline" size={16} color={palette.warning} />
+                      </Pressable>
+                    ) : null}
                     <Pressable
                       onPress={() => handleDeleteArtist(artist)}
+                      accessibilityLabel={`Remover artista ${artist.nome_utilizador}`}
                       style={[styles.iconBtn, { backgroundColor: palette.dangerSoft }]}
                     >
                       <Ionicons name="trash-outline" size={16} color={palette.danger} />
                     </Pressable>
                   </View>
+                  <View style={styles.badgeRow}>
+                    <Text style={{ color: cor, fontSize: 11, fontWeight: '700' }}>
+                      LICENÇA {estado.toUpperCase()}
+                    </Text>
+                  </View>
                 </View>
               );
             })
           )}
-          {renderPagination(artistsPage, artistsTotalPages, setArtistsPage)}
+          <Pagination page={artistsPage} total={artistsTotalPages} onChange={setArtistsPage} />
         </View>
       ) : null}
 
@@ -654,208 +657,57 @@ export function AdminPanelScreen(_props: Props) {
               </View>
             ))
           )}
-          {renderPagination(usersPage, usersTotalPages, setUsersPage)}
+          <Pagination page={usersPage} total={usersTotalPages} onChange={setUsersPage} />
         </View>
       ) : null}
 
       {/* SPOTS */}
-      {!loading && section === 'spots' ? (
-        <View style={styles.sectionBody}>
-          <Pressable
-            onPress={() => {
-              setSpotError('');
-              setSpotModalOpen(true);
-            }}
-            style={[styles.addSpotBtn, { backgroundColor: palette.primary }]}
-          >
-            <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
-            <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
-              Adicionar Novo Spot
-            </Text>
-          </Pressable>
+      {section === 'spots' ? <GerirSpots key={refreshCount} categorias={categories} /> : null}
 
-          {spots.map((s) => (
-            <View
-              key={s.id_spot}
-              style={[
-                styles.itemCard,
-                { backgroundColor: palette.card, borderColor: palette.border },
-              ]}
-            >
-              <View style={styles.itemRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.itemTitle, { color: palette.text }]}>
-                    Spot #{s.id_spot} — {s.localizacao}
-                  </Text>
-                  <Text style={[styles.itemSub, { color: palette.textMuted }]}>
-                    Coords: {s.latitude}, {s.longitude}
-                  </Text>
-                  <Text style={[styles.itemAccent, { color: palette.tealText }]}>
-                    Horário: {s.abertura.slice(0, 5)} - {s.fecho.slice(0, 5)}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() => handleDeleteSpot(s)}
-                  style={[styles.iconBtn, { backgroundColor: palette.dangerSoft }]}
-                >
-                  <Ionicons name="trash-outline" size={16} color={palette.danger} />
-                </Pressable>
-              </View>
-            </View>
-          ))}
-        </View>
-      ) : null}
-
-      {/* Modal Editar Estado de Ocorrência */}
-      <Modal
+      <FormModal
         visible={Boolean(editingOcorrencia)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setEditingOcorrencia(null)}
+        title={`ESTADO DA OCORRÊNCIA #${editingOcorrencia?.id_ocorrencia ?? ''}`}
+        error={ocorrenciaError}
+        submitting={submitting}
+        confirmLabel="Guardar"
+        onConfirm={handleSaveOcorrenciaEstado}
+        onClose={() => setEditingOcorrencia(null)}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setEditingOcorrencia(null)}>
-          <Pressable
-            style={[styles.modalCard, { backgroundColor: palette.card }]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text style={[styles.modalTitle, { color: palette.tealText }]}>
-              ESTADO DA OCORRÊNCIA #{editingOcorrencia?.id_ocorrencia}
-            </Text>
+        <SelectModal
+          label="Novo Estado"
+          options={ESTADO_OPTIONS}
+          selectedValue={editingEstado}
+          onSelect={setEditingEstado}
+        />
+      </FormModal>
 
-            {ocorrenciaError ? (
-              <Text style={{ color: palette.danger, fontSize: 13, marginBottom: 10 }}>
-                {ocorrenciaError}
-              </Text>
-            ) : null}
-
-            <SelectModal
-              label="Novo Estado"
-              options={ESTADO_OPTIONS}
-              selectedValue={editingEstado}
-              onSelect={setEditingEstado}
-            />
-
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setEditingOcorrencia(null)}
-                style={[styles.modalBtn, { borderColor: palette.border, borderWidth: 1 }]}
-              >
-                <Text style={{ color: palette.textSecondary, fontWeight: '600' }}>Cancelar</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleSaveOcorrenciaEstado}
-                disabled={submitting}
-                style={[styles.modalBtn, { backgroundColor: palette.primary }]}
-              >
-                {submitting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Guardar</Text>
-                )}
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Modal Novo Spot */}
-      <Modal
-        visible={spotModalOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSpotModalOpen(false)}
+      <FormModal
+        visible={Boolean(decisao)}
+        title={decisao?.estado === 'revogada' ? 'REVOGAR LICENÇA' : 'REJEITAR LICENÇA'}
+        error={licencaError}
+        submitting={submitting}
+        confirmLabel={decisao?.estado === 'revogada' ? 'Revogar' : 'Rejeitar'}
+        danger
+        onConfirm={() => {
+          if (!decisao) return;
+          if (!motivo.trim()) {
+            setLicencaError('O motivo é obrigatório.');
+            return;
+          }
+          void aplicarDecisao(decisao.artist, decisao.estado, motivo.trim());
+        }}
+        onClose={() => {
+          setLicencaError('');
+          setDecisao(null);
+        }}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setSpotModalOpen(false)}>
-          <Pressable
-            style={[styles.modalCard, { backgroundColor: palette.card }]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text style={[styles.modalTitle, { color: palette.tealText }]}>NOVO SPOT</Text>
-
-            {spotError ? (
-              <Text style={{ color: palette.danger, fontSize: 13, marginBottom: 10 }}>
-                {spotError}
-              </Text>
-            ) : null}
-
-            <TextInput
-              value={spotLocalizacao}
-              onChangeText={setSpotLocalizacao}
-              placeholder="Localização (ex: Avenida dos Aliados)"
-              placeholderTextColor={palette.textMuted}
-              style={[
-                styles.input,
-                { backgroundColor: palette.inputBg, borderColor: palette.border, color: palette.text },
-              ]}
-            />
-            <View style={styles.row}>
-              <TextInput
-                value={spotLatitude}
-                onChangeText={setSpotLatitude}
-                placeholder="Latitude (ex: 41.1496)"
-                placeholderTextColor={palette.textMuted}
-                keyboardType="numeric"
-                style={[
-                  styles.input,
-                  styles.halfInput,
-                  { backgroundColor: palette.inputBg, borderColor: palette.border, color: palette.text },
-                ]}
-              />
-              <TextInput
-                value={spotLongitude}
-                onChangeText={setSpotLongitude}
-                placeholder="Longitude (ex: -8.6109)"
-                placeholderTextColor={palette.textMuted}
-                keyboardType="numeric"
-                style={[
-                  styles.input,
-                  styles.halfInput,
-                  { backgroundColor: palette.inputBg, borderColor: palette.border, color: palette.text },
-                ]}
-              />
-            </View>
-
-            <View style={styles.row}>
-              <View style={{ flex: 1 }}>
-                <DateTimeField
-                  label="Abertura"
-                  mode="time"
-                  value={spotAbertura}
-                  onChange={setSpotAbertura}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <DateTimeField
-                  label="Fecho"
-                  mode="time"
-                  value={spotFecho}
-                  onChange={setSpotFecho}
-                />
-              </View>
-            </View>
-
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setSpotModalOpen(false)}
-                style={[styles.modalBtn, { borderColor: palette.border, borderWidth: 1 }]}
-              >
-                <Text style={{ color: palette.textSecondary, fontWeight: '600' }}>Cancelar</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleCreateSpot}
-                disabled={submitting}
-                style={[styles.modalBtn, { backgroundColor: palette.primary }]}
-              >
-                {submitting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Criar Spot</Text>
-                )}
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+        <FormField
+          label={`Motivo para a licença de ${decisao?.artist.nome_utilizador ?? ''} ficar ${decisao?.estado ?? ''}`}
+          value={motivo}
+          onChangeText={setMotivo}
+          maxLength={255}
+        />
+      </FormModal>
     </ScreenWrapper>
   );
 }
@@ -873,11 +725,6 @@ const styles = StyleSheet.create({
   },
   sectionBody: {
     gap: 10,
-  },
-  alert: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 10,
   },
   empty: {
     textAlign: 'center',
@@ -943,71 +790,5 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.85)',
     fontSize: 12,
     marginTop: 4,
-  },
-  addSpotBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: 12,
-    marginBottom: 4,
-  },
-  pagination: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-    marginTop: 8,
-  },
-  pageBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    borderRadius: 16,
-    padding: 18,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 1,
-    marginBottom: 14,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    marginBottom: 10,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  halfInput: {
-    flex: 1,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-    marginTop: 6,
-  },
-  modalBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
   },
 });

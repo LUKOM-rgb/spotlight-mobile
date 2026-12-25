@@ -2,14 +2,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
-import api from '../api/client';
+import { listarArtistas } from '../api/spotlight';
 import { AppHeader } from '../components/AppHeader';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SpotMapCard } from '../components/SpotMapCard';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { MainTabParamList } from '../navigation/types';
-import { TopArtist } from '../types/models';
+import { ArtistaLista } from '../types/models';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Home'>;
 
@@ -35,13 +35,18 @@ const PROBLEM_CARDS = [
 export function HomeScreen({ navigation }: Props) {
   const { palette } = useTheme();
   const { user } = useAuth();
-  const [popularArtists, setPopularArtists] = useState<TopArtist[]>([]);
+  const [popularArtists, setPopularArtists] = useState<ArtistaLista[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadTopArtists = useCallback(async () => {
     try {
-      const response = await api.get<{ data: TopArtist[] }>('/artistas/top');
-      setPopularArtists(response.data?.data ?? []);
+      const artistas = await listarArtistas();
+      setPopularArtists(
+        artistas
+          .filter((a) => a.total_seguidores > 0)
+          .sort((a, b) => b.total_seguidores - a.total_seguidores)
+          .slice(0, 3),
+      );
     } catch {
       setPopularArtists([]);
     }
@@ -135,9 +140,9 @@ export function HomeScreen({ navigation }: Props) {
         </Text>
       ) : (
         <View style={styles.artistList}>
-          {popularArtists.map((artist, index) => (
+          {popularArtists.map((artist) => (
             <View
-              key={`${artist.name}-${index}`}
+              key={artist.id_artista}
               style={[
                 styles.artistCard,
                 {
@@ -146,9 +151,9 @@ export function HomeScreen({ navigation }: Props) {
                 },
               ]}
             >
-              <Text style={[styles.artistName, { color: palette.text }]}>{artist.name}</Text>
+              <Text style={[styles.artistName, { color: palette.text }]}>{artist.nome_utilizador}</Text>
               <Text style={[styles.artistFollowers, { color: palette.textSecondary }]}>
-                {artist.followers.toLocaleString()} followers
+                {artist.total_seguidores.toLocaleString()} followers
               </Text>
             </View>
           ))}

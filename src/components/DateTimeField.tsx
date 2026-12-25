@@ -19,6 +19,8 @@ interface DateTimeFieldProps {
   value: string;
   onChange: (formatted: string) => void;
   placeholder?: string;
+  // As reservas e os horários dos spots só aceitam horas certas ou meias horas.
+  halfHours?: boolean;
 }
 
 function parseDateValue(mode: 'date' | 'time', value: string): Date {
@@ -41,7 +43,14 @@ function parseDateValue(mode: 'date' | 'time', value: string): Date {
   return now;
 }
 
-export function DateTimeField({ label, mode, value, onChange, placeholder }: DateTimeFieldProps) {
+export function DateTimeField({
+  label,
+  mode,
+  value,
+  onChange,
+  placeholder,
+  halfHours = false,
+}: DateTimeFieldProps) {
   const { palette } = useTheme();
   const [showPicker, setShowPicker] = useState(false);
 
@@ -53,6 +62,10 @@ export function DateTimeField({ label, mode, value, onChange, placeholder }: Dat
     }
     if (event.type === 'dismissed' || !selected) {
       return;
+    }
+    if (halfHours) {
+      // O relógio do Android não limita os minutos: arredonda para a meia hora anterior.
+      selected.setMinutes(selected.getMinutes() < 30 ? 0 : 30, 0, 0);
     }
     onChange(mode === 'date' ? formatIsoDate(selected) : formatTimeHm(selected));
   };
@@ -131,6 +144,7 @@ export function DateTimeField({ label, mode, value, onChange, placeholder }: Dat
                 value={dateObj}
                 mode={mode}
                 is24Hour
+                minuteInterval={halfHours ? 30 : undefined}
                 display="spinner"
                 themeVariant={palette.isDark ? 'dark' : 'light'}
                 onChange={handleNativeChange}

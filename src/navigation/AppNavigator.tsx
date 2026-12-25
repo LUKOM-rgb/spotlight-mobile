@@ -3,7 +3,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { DefaultTheme, NavigationContainer, Theme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
-import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { AdminPanelScreen } from '../screens/AdminPanelScreen';
@@ -74,7 +74,7 @@ function MainTabs() {
 }
 
 export function AppNavigator() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, profileError, fetchUser, logout } = useAuth();
   const { palette, isDark } = useTheme();
 
   const navTheme: Theme = {
@@ -99,6 +99,23 @@ export function AppNavigator() {
         <Text style={[styles.splashText, { color: palette.textMuted }]}>
           A carregar SpotLight...
         </Text>
+      </View>
+    );
+  }
+
+  if (profileError) {
+    return (
+      <View style={[styles.splash, { backgroundColor: palette.background }]}>
+        <Text style={[styles.splashError, { color: palette.danger }]}>{profileError}</Text>
+        <Pressable
+          onPress={() => void fetchUser()}
+          style={[styles.splashBtn, { backgroundColor: palette.action }]}
+        >
+          <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Tentar novamente</Text>
+        </Pressable>
+        <Pressable onPress={() => void logout()}>
+          <Text style={{ color: palette.textSecondary, fontWeight: '600' }}>Terminar Sessão</Text>
+        </Pressable>
       </View>
     );
   }
@@ -150,6 +167,16 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     resizeMode: 'contain',
+  },
+  splashError: {
+    fontSize: 14,
+    textAlign: 'center',
+    paddingHorizontal: 32,
+  },
+  splashBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 10,
   },
   splashText: {
     fontSize: 14,

@@ -1,39 +1,45 @@
 export type UserRole = 'utilizador' | 'artista' | 'admin';
-
-export interface Seguidor {
-  id_utilizador: number;
-  id_artista?: number;
-  data_inicio?: string;
-}
+export type EstadoLicenca = 'pendente' | 'aprovada' | 'rejeitada' | 'revogada';
 
 export interface Artista {
   id_artista: number;
   numero_licenca: string;
   validade_licenca: string;
   categoria_id: number;
-  Seguidors?: Seguidor[];
+  estado_licenca: EstadoLicenca;
+  motivo_estado: string | null;
 }
 
 export interface Utilizador {
   id_utilizador: number;
+  auth_id: string;
   email: string;
   tipo: UserRole;
   data_registo: string;
   nome_utilizador: string;
-  numero_telemovel?: string | null;
-  id_artista?: number | null;
-  Artistum?: Artista | null;
-  Artista?: Artista | null;
+  numero_telemovel: string | null;
+  id_artista: number | null;
+  artista?: Artista | null;
 }
 
-export interface TopArtist {
-  name: string;
-  followers: number;
+// Linha de listar_artistas(). O número da licença só vem para o próprio e para administradores.
+export interface ArtistaLista {
+  id_utilizador: number;
+  nome_utilizador: string;
+  data_registo: string;
+  id_artista: number;
+  numero_licenca: string | null;
+  validade_licenca: string;
+  categoria_id: number;
+  estado_licenca: EstadoLicenca;
+  total_seguidores: number;
+  a_seguir: boolean;
 }
 
 export interface Categoria {
   categoria_id: number;
   nome_categoria: string;
+  ativa: boolean;
 }
 
 export interface Spot {
@@ -43,17 +49,35 @@ export interface Spot {
   latitude: number;
   abertura: string;
   fecho: string;
+  ativo: boolean;
+}
+
+export interface RegrasGlobais {
+  ruido_max_db: number;
+  duracao_min_min: number;
+  duracao_max_min: number;
+  antecedencia_reserva_horas: number;
+}
+
+// Os campos a null seguem a regra geral; sem categorias, todas são permitidas.
+export interface RegrasSpot {
+  ruido_max_db: number | null;
+  duracao_max_min: number | null;
+  observacoes: string | null;
+  categorias_permitidas: number[];
 }
 
 export interface Reserva {
   id_reserva: number;
   id_spot: number;
   id_artista: number;
-  data_emissao?: string;
+  spot_local: string;
+  data_emissao: string;
   data_evento: string;
   hora_inicio: string;
   hora_fim: string;
-  spot_local?: string;
+  // Preenchido na app, para a vista da Autarquia.
+  nome_artista?: string;
 }
 
 export type OcorrenciaEstado = 'pendente' | 'em progresso' | 'resolvida';
@@ -61,25 +85,11 @@ export type OcorrenciaEstado = 'pendente' | 'em progresso' | 'resolvida';
 export interface Ocorrencia {
   id_ocorrencia: number;
   data_ocorrencia: string;
-  data_envio?: string;
+  data_envio: string;
   hora_ocorrencia: string;
   local_ocorrencia: string;
   descricao_ocorrencia: string | null;
   estado_ocorrencia: OcorrenciaEstado;
   id_utilizador: number;
   id_spot: number;
-}
-
-export interface ApiErrorPayload {
-  error?: string;
-  message?: string;
-  details?: string | Record<string, string[] | string>;
-}
-
-export function getArtistProfile(user: Utilizador): Artista | null {
-  return user.Artistum ?? user.Artista ?? null;
-}
-
-export function getArtistIdFromUser(user: Utilizador): number | null {
-  return user.id_artista ?? getArtistProfile(user)?.id_artista ?? null;
 }

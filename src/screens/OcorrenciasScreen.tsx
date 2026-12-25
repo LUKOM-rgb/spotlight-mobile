@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import api from '../api/client';
+import { listarSpots, registarOcorrencia } from '../api/spotlight';
 import { AppHeader } from '../components/AppHeader';
 import { DateTimeField } from '../components/DateTimeField';
 import { ScreenWrapper } from '../components/ScreenWrapper';
@@ -18,7 +18,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { MainTabParamList } from '../navigation/types';
 import { Spot } from '../types/models';
-import { extractApiError } from '../utils/errors';
+import { mensagemDeErro } from '../utils/errors';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Ocorrencias'>;
 
@@ -37,10 +37,9 @@ export function OcorrenciasScreen(_props: Props) {
 
   const loadSpots = useCallback(async () => {
     try {
-      const response = await api.get<{ data: Spot[] }>('/spots');
-      setSpotsList(response.data?.data ?? []);
-    } catch {
-      setSpotsList([]);
+      setSpotsList(await listarSpots());
+    } catch (err) {
+      setErrorMessage(mensagemDeErro(err, 'Não foi possível carregar os spots.'));
     }
   }, []);
 
@@ -83,20 +82,13 @@ export function OcorrenciasScreen(_props: Props) {
       return;
     }
 
-    const hora = horaOcorrencia.length === 5 ? `${horaOcorrencia}:00` : horaOcorrencia;
-    const spotObj = spotsList.find((s) => s.id_spot === selectedSpotId);
-    const localOcorrencia = spotObj ? spotObj.localizacao : `Spot ID: ${selectedSpotId}`;
-
     try {
       setSubmitting(true);
-      await api.post('/ocorrencias', {
-        data_ocorrencia: dataOcorrencia,
-        hora_ocorrencia: hora,
-        local_ocorrencia: localOcorrencia,
-        descricao_ocorrencia: descricao.trim() || 'Sem descrição',
-        estado: 'pendente',
-        id_utilizador: user?.id_utilizador ?? 1,
+      await registarOcorrencia({
         id_spot: selectedSpotId,
+        data_ocorrencia: dataOcorrencia,
+        hora_ocorrencia: horaOcorrencia,
+        descricao_ocorrencia: descricao.trim() || 'Sem descrição',
       });
 
       setSuccessMessage('Ocorrência registada com sucesso!');
@@ -106,7 +98,7 @@ export function OcorrenciasScreen(_props: Props) {
       setDescricao('');
     } catch (err) {
       setErrorMessage(
-        extractApiError(err, 'Erro de rede: não foi possível ligar ao servidor.'),
+        mensagemDeErro(err, 'Erro ao registar a ocorrência.'),
       );
     } finally {
       setSubmitting(false);

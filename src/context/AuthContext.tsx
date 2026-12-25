@@ -1,8 +1,9 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Session } from '@supabase/supabase-js';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import api, { setApiToken, setOnUnauthorized, TOKEN_STORAGE_KEY } from '../api/client';
-import { getCurrentApiUrl, loadSavedApiUrl, saveApiUrl } from '../config/apiConfig';
+import { obterPerfil } from '../api/spotlight';
+import { supabase } from '../api/supabase';
 import { Utilizador } from '../types/models';
+import { mensagemDeErro } from '../utils/errors';
 
 export interface RegisterPayload {
   nome_utilizador: string;
@@ -12,141 +13,105 @@ export interface RegisterPayload {
 }
 
 interface AuthContextValue {
-  token: string | null;
   user: Utilizador | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  apiUrl: string;
-  login: (identifier: string, password: string) => Promise<void>;
-  register: (payload: RegisterPayload) => Promise<void>;
-  fetchUser: () => Promise<Utilizador | null>;
-  setToken: (newToken: string | null) => Promise<void>;
+  // Há sessão, mas não foi possível carregar o perfil.
+  profileError: string;
+  login: (email: string, password: string) => Promise<void>;
+  // Devolve true se ainda falta confirmar o email.
+  register: (payload: RegisterPayload) => Promise<boolean>;
+  // Devolve true se o novo email ainda tem de ser confirmado.
+  changeEmail: (email: string) => Promise<boolean>;
+  fetchUser: () => Promise<void>;
   logout: () => Promise<void>;
-  updateApiUrl: (url: string) => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [token, setTokenState] = useState<string | null>(null);
-  const [user, setUser] = useState<Utilizador | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [apiUrl, setApiUrl] = useState<string>(getCurrentApiUrl());
+  const [session, setSession] = useState<Session | null>(null);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [profile, setProfile] = useState<Utilizador | null>(null);
+  const [profileError, setProfileError] = useState('');
 
-  const setToken = useCallback(async (newToken: string | null) => {
-    setApiToken(newToken);
-    setTokenState(newToken);
-    if (newToken) {
-      await AsyncStorage.setItem(TOKEN_STORAGE_KEY, newToken);
-    } else {
-      await AsyncStorage.removeItem(TOKEN_STORAGE_KEY);
+  const authId = session?.user.id ?? null;
+  // Ignora um perfil que tenha chegado depois de trocar de conta.
+  const user = authId && profile?.auth_id === authId ? profile : null;
+
+  useEffect(() => {
+    // Emite logo a sessão guardada (INITIAL_SESSION) e depois cada alteração.
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setSessionLoaded(true);
+      if (!nextSession) {
+        setProfile(null);
+        setProfileError('');
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  const fetchUser = useCallback(async () => {
+    if (!authId) return;
+    try {
+      setProfile(await obterPerfil(authId));
+      setProfileError('');
+    } catch (err) {
+      setProfileError(mensagemDeErro(err, 'Não foi possível carregar o teu perfil.'));
     }
+  }, [authId]);
+
+  useEffect(() => {
+    void fetchUser();
+  }, [fetchUser]);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (error) throw error;
+  }, []);
+
+  const register = useCallback(async (payload: RegisterPayload) => {
+    const { data, error } = await supabase.auth.signUp({
+      email: payload.email.trim(),
+      password: payload.password,
+      options: {
+        data: {
+          nome_utilizador: payload.nome_utilizador.trim(),
+          numero_telemovel: payload.numero_telemovel?.trim() || null,
+        },
+      },
+    });
+    if (error) throw error;
+    // Com a confirmação de email ligada, um email repetido não dá erro: vem sem identidades.
+    if (data.user?.identities?.length === 0) throw new Error('Este email já está registado.');
+    return !data.session;
+  }, []);
+
+  const changeEmail = useCallback(async (email: string) => {
+    const { data, error } = await supabase.auth.updateUser({ email });
+    if (error) throw error;
+    return Boolean(data.user.new_email);
   }, []);
 
   const logout = useCallback(async () => {
-    await setToken(null);
-    setUser(null);
-  }, [setToken]);
-
-  const fetchUser = useCallback(async (): Promise<Utilizador | null> => {
-    try {
-      const response = await api.get<{ data: Utilizador }>('/utilizadores/me');
-      const userData = response.data.data;
-      setUser(userData);
-      return userData;
-    } catch {
-      await logout();
-      return null;
-    }
-  }, [logout]);
-
-  useEffect(() => {
-    setOnUnauthorized(() => {
-      void logout();
-    });
-    return () => setOnUnauthorized(null);
-  }, [logout]);
-
-  useEffect(() => {
-    let mounted = true;
-    async function bootstrap() {
-      try {
-        const resolvedUrl = await loadSavedApiUrl();
-        if (mounted) {
-          setApiUrl(resolvedUrl);
-        }
-
-        const storedToken = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
-        if (storedToken) {
-          setApiToken(storedToken);
-          if (mounted) {
-            setTokenState(storedToken);
-          }
-          await fetchUser();
-        }
-      } finally {
-        if (mounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-    void bootstrap();
-    return () => {
-      mounted = false;
-    };
-  }, [fetchUser]);
-
-  const login = useCallback(
-    async (identifier: string, password: string) => {
-      const response = await api.post<{ token?: string }>('/utilizadores/login', {
-        email: identifier.trim(),
-        password,
-      });
-
-      const receivedToken = response.data?.token;
-      if (!receivedToken) {
-        throw new Error('Token não devolvido pelo servidor.');
-      }
-
-      await setToken(receivedToken);
-      const profile = await fetchUser();
-      if (!profile) {
-        throw new Error('Não foi possível carregar os dados do utilizador.');
-      }
-    },
-    [fetchUser, setToken],
-  );
-
-  const register = useCallback(async (payload: RegisterPayload) => {
-    await api.post('/utilizadores', {
-      nome_utilizador: payload.nome_utilizador.trim(),
-      email: payload.email.trim(),
-      numero_telemovel: payload.numero_telemovel?.trim() || undefined,
-      password: payload.password,
-    });
-  }, []);
-
-  const updateApiUrl = useCallback(async (url: string) => {
-    const nextUrl = await saveApiUrl(url);
-    setApiUrl(nextUrl);
-    return nextUrl;
+    // Só termina a sessão deste dispositivo.
+    await supabase.auth.signOut({ scope: 'local' });
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      token,
       user,
-      isLoading,
-      isAuthenticated: Boolean(token && user),
-      apiUrl,
+      isLoading: !sessionLoaded || Boolean(authId && !user && !profileError),
+      isAuthenticated: Boolean(user),
+      profileError: authId && !user ? profileError : '',
       login,
       register,
+      changeEmail,
       fetchUser,
-      setToken,
       logout,
-      updateApiUrl,
     }),
-    [token, user, isLoading, apiUrl, login, register, fetchUser, setToken, logout, updateApiUrl],
+    [user, sessionLoaded, authId, profileError, login, register, changeEmail, fetchUser, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

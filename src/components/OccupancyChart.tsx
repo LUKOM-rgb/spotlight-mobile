@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import api from '../api/client';
+import { criarReserva, listarReservas, obterSpot } from '../api/spotlight';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { Reserva, Spot } from '../types/models';
-import { extractApiError } from '../utils/errors';
+import { Reserva } from '../types/models';
+import { mensagemDeErro } from '../utils/errors';
 import { formatIsoDate, hoursToLabel, timeToHours } from '../utils/formatters';
+import { Alerta } from './Alerta';
 import { DateTimeField } from './DateTimeField';
 
 interface OccupancyChartProps {
@@ -14,6 +16,8 @@ interface OccupancyChartProps {
 
 export function OccupancyChart({ selectedSpotId, onReservationCreated }: OccupancyChartProps) {
   const { palette } = useTheme();
+  const { user } = useAuth();
+  const podeReservar = user?.tipo === 'artista';
   const [date, setDate] = useState<string>(() => formatIsoDate(new Date()));
   const [startTime, setStartTime] = useState<string>('');
   const [endTime, setEndTime] = useState<string>('');
@@ -29,17 +33,13 @@ export function OccupancyChart({ selectedSpotId, onReservationCreated }: Occupan
     if (!selectedSpotId || !date) return;
     try {
       setLoadingChart(true);
-      const [spotRes, reservasRes] = await Promise.all([
-        api.get<{ data: Spot }>(`/spots/${selectedSpotId}`),
-        api.get<{ data: Reserva[] }>(`/reservas/spot/${selectedSpotId}/?date=${date}`),
+      const [spot, reservas] = await Promise.all([
+        obterSpot(selectedSpotId),
+        listarReservas({ id_spot: selectedSpotId, data_evento: date }),
       ]);
-
-      const spot = spotRes.data?.data;
-      if (spot) {
-        setOpenHour(Math.max(0, Math.floor(timeToHours(spot.abertura))));
-        setCloseHour(Math.min(24, Math.ceil(timeToHours(spot.fecho))));
-      }
-      setDayReservations(reservasRes.data?.data ?? []);
+      setOpenHour(Math.max(0, Math.floor(timeToHours(spot.abertura))));
+      setCloseHour(Math.min(24, Math.ceil(timeToHours(spot.fecho))));
+      setDayReservations(reservas);
     } catch {
       setDayReservations([]);
     } finally {
@@ -70,7 +70,8 @@ export function OccupancyChart({ selectedSpotId, onReservationCreated }: Occupan
 
     try {
       setSubmitting(true);
-      await api.post(`/reservas/${selectedSpotId}/`, {
+      await criarReserva({
+        id_spot: selectedSpotId,
         data_evento: date,
         hora_inicio: startTime,
         hora_fim: endTime,
@@ -81,7 +82,7 @@ export function OccupancyChart({ selectedSpotId, onReservationCreated }: Occupan
       await loadSpotAndReservations();
       onReservationCreated?.();
     } catch (err) {
-      setErrorMsg(extractApiError(err, 'Erro ao criar reserva.'));
+      setErrorMsg(mensagemDeErro(err, 'Erro ao criar reserva.'));
     } finally {
       setSubmitting(false);
     }
@@ -98,51 +99,53 @@ export function OccupancyChart({ selectedSpotId, onReservationCreated }: Occupan
       ]}
     >
       <Text style={[styles.heading, { color: palette.tealText }]}>
-        RESERVAR SPOT #{selectedSpotId}
+        {podeReservar ? 'RESERVAR SPOT' : 'OCUPAÇÃO DO SPOT'} #{selectedSpotId}
       </Text>
 
       <DateTimeField label="Data do Evento" mode="date" value={date} onChange={setDate} />
 
-      <View style={styles.row}>
-        <View style={styles.half}>
-          <DateTimeField
-            label="Hora de Início"
-            mode="time"
-            value={startTime}
-            onChange={setStartTime}
-          />
-        </View>
-        <View style={styles.half}>
-          <DateTimeField label="Hora de Fim" mode="time" value={endTime} onChange={setEndTime} />
-        </View>
-      </View>
+      {podeReservar ? (
+        <>
+          <View style={styles.row}>
+            <View style={styles.half}>
+              <DateTimeField
+                label="Hora de Início"
+                mode="time"
+                halfHours
+                value={startTime}
+                onChange={setStartTime}
+              />
+            </View>
+            <View style={styles.half}>
+              <DateTimeField
+                label="Hora de Fim"
+                mode="time"
+                halfHours
+                value={endTime}
+                onChange={setEndTime}
+              />
+            </View>
+          </View>
 
-      {errorMsg ? (
-        <View style={[styles.alert, { backgroundColor: palette.dangerSoft, borderColor: palette.danger }]}>
-          <Text style={{ color: palette.danger, fontSize: 13 }}>{errorMsg}</Text>
-        </View>
+          <Alerta texto={errorMsg} />
+          <Alerta texto={successMsg} tipo="sucesso" />
+
+          <Pressable
+            onPress={handleSubmit}
+            disabled={submitting}
+            style={[
+              styles.submitBtn,
+              { backgroundColor: palette.action, opacity: submitting ? 0.65 : 1 },
+            ]}
+          >
+            {submitting ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Text style={styles.submitBtnText}>Confirmar Reserva</Text>
+            )}
+          </Pressable>
+        </>
       ) : null}
-
-      {successMsg ? (
-        <View style={[styles.alert, { backgroundColor: palette.successSoft, borderColor: palette.success }]}>
-          <Text style={{ color: palette.success, fontSize: 13 }}>{successMsg}</Text>
-        </View>
-      ) : null}
-
-      <Pressable
-        onPress={handleSubmit}
-        disabled={submitting}
-        style={[
-          styles.submitBtn,
-          { backgroundColor: palette.primary, opacity: submitting ? 0.65 : 1 },
-        ]}
-      >
-        {submitting ? (
-          <ActivityIndicator color="#FFFFFF" size="small" />
-        ) : (
-          <Text style={styles.submitBtnText}>Confirmar Reserva</Text>
-        )}
-      </Pressable>
 
       <View style={styles.chartSection}>
         <Text style={[styles.chartLabel, { color: palette.textMuted }]}>
@@ -238,12 +241,6 @@ const styles = StyleSheet.create({
   },
   half: {
     flex: 1,
-  },
-  alert: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 12,
   },
   submitBtn: {
     borderRadius: 10,

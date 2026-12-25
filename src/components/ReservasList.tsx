@@ -1,19 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import api from '../api/client';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { cancelarReserva, reagendarReserva } from '../api/spotlight';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Reserva } from '../types/models';
-import { extractApiError } from '../utils/errors';
+import { mensagemDeErro } from '../utils/errors';
 import { formatDatePt, isPastReservation } from '../utils/formatters';
 import { DateTimeField } from './DateTimeField';
+import { FormField } from './FormField';
+import { FormModal } from './FormModal';
 
 interface ReservasListProps {
   reservations: Reserva[];
@@ -27,6 +23,8 @@ export function ReservasList({
   onUpdated,
 }: ReservasListProps) {
   const { palette } = useTheme();
+  const { user } = useAuth();
+  const isAdmin = user?.tipo === 'admin';
   const [editTarget, setEditTarget] = useState<Reserva | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Reserva | null>(null);
   const [editDate, setEditDate] = useState('');
@@ -34,6 +32,7 @@ export function ReservasList({
   const [editEnd, setEditEnd] = useState('');
   const [editError, setEditError] = useState('');
   const [deleteError, setDeleteError] = useState('');
+  const [motivo, setMotivo] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const openEdit = (reserva: Reserva) => {
@@ -46,6 +45,7 @@ export function ReservasList({
 
   const openDelete = (reserva: Reserva) => {
     setDeleteError('');
+    setMotivo('');
     setDeleteTarget(reserva);
   };
 
@@ -54,7 +54,7 @@ export function ReservasList({
     try {
       setSubmitting(true);
       setEditError('');
-      await api.patch(`/reservas/${editTarget.id_reserva}`, {
+      await reagendarReserva(editTarget.id_reserva, {
         data_evento: editDate,
         hora_inicio: editStart,
         hora_fim: editEnd,
@@ -62,7 +62,7 @@ export function ReservasList({
       setEditTarget(null);
       onUpdated?.();
     } catch (err) {
-      setEditError(extractApiError(err, 'Erro ao atualizar reserva.'));
+      setEditError(mensagemDeErro(err, 'Erro ao atualizar reserva.'));
     } finally {
       setSubmitting(false);
     }
@@ -73,11 +73,11 @@ export function ReservasList({
     try {
       setSubmitting(true);
       setDeleteError('');
-      await api.delete(`/reservas/${deleteTarget.id_reserva}`);
+      await cancelarReserva(deleteTarget.id_reserva, motivo.trim());
       setDeleteTarget(null);
       onUpdated?.();
     } catch (err) {
-      setDeleteError(extractApiError(err, 'Erro ao apagar reserva.'));
+      setDeleteError(mensagemDeErro(err, 'Erro ao cancelar a reserva.'));
     } finally {
       setSubmitting(false);
     }
@@ -126,6 +126,11 @@ export function ReservasList({
                       {formatDatePt(item.data_evento)} · {item.hora_inicio.slice(0, 5)} -{' '}
                       {item.hora_fim.slice(0, 5)}
                     </Text>
+                    {isAdmin && item.nome_artista ? (
+                      <Text style={[styles.metaText, { color: palette.textMuted }]}>
+                        {item.nome_artista}
+                      </Text>
+                    ) : null}
                   </View>
 
                   <View
@@ -148,22 +153,24 @@ export function ReservasList({
 
                 {canManage ? (
                   <View style={[styles.actionsRow, { borderTopColor: palette.border }]}>
-                    <Pressable
-                      onPress={() => openEdit(item)}
-                      style={[styles.actionBtn, { backgroundColor: palette.surfaceMuted }]}
-                    >
-                      <Ionicons name="pencil-outline" size={16} color={palette.primary} />
-                      <Text style={{ color: palette.primary, fontWeight: '600', fontSize: 12 }}>
-                        Editar
-                      </Text>
-                    </Pressable>
+                    {!isAdmin ? (
+                      <Pressable
+                        onPress={() => openEdit(item)}
+                        style={[styles.actionBtn, { backgroundColor: palette.surfaceMuted }]}
+                      >
+                        <Ionicons name="pencil-outline" size={16} color={palette.primary} />
+                        <Text style={{ color: palette.primary, fontWeight: '600', fontSize: 12 }}>
+                          Editar
+                        </Text>
+                      </Pressable>
+                    ) : null}
                     <Pressable
                       onPress={() => openDelete(item)}
                       style={[styles.actionBtn, { backgroundColor: palette.dangerSoft }]}
                     >
                       <Ionicons name="trash-outline" size={16} color={palette.danger} />
                       <Text style={{ color: palette.danger, fontWeight: '600', fontSize: 12 }}>
-                        Apagar
+                        Cancelar reserva
                       </Text>
                     </Pressable>
                   </View>
@@ -174,116 +181,62 @@ export function ReservasList({
         </View>
       )}
 
-      {/* Modal Editar */}
-      <Modal
+      <FormModal
         visible={Boolean(editTarget)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setEditTarget(null)}
+        title="EDITAR RESERVA"
+        error={editError}
+        submitting={submitting}
+        confirmLabel="Guardar"
+        onConfirm={confirmEdit}
+        onClose={() => setEditTarget(null)}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setEditTarget(null)}>
-          <Pressable
-            style={[styles.modalCard, { backgroundColor: palette.card }]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text style={[styles.modalTitle, { color: palette.tealText }]}>EDITAR RESERVA</Text>
+        <DateTimeField label="Data" mode="date" value={editDate} onChange={setEditDate} />
+        <View style={styles.row}>
+          <View style={{ flex: 1 }}>
+            <DateTimeField
+              label="Início"
+              mode="time"
+              halfHours
+              value={editStart}
+              onChange={setEditStart}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <DateTimeField
+              label="Fim"
+              mode="time"
+              halfHours
+              value={editEnd}
+              onChange={setEditEnd}
+            />
+          </View>
+        </View>
+      </FormModal>
 
-            {editError ? (
-              <View
-                style={[
-                  styles.errorBox,
-                  { backgroundColor: palette.dangerSoft, borderColor: palette.danger },
-                ]}
-              >
-                <Text style={{ color: palette.danger, fontSize: 13 }}>{editError}</Text>
-              </View>
-            ) : null}
-
-            <DateTimeField label="Data" mode="date" value={editDate} onChange={setEditDate} />
-
-            <View style={styles.row}>
-              <View style={{ flex: 1 }}>
-                <DateTimeField label="Início" mode="time" value={editStart} onChange={setEditStart} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <DateTimeField label="Fim" mode="time" value={editEnd} onChange={setEditEnd} />
-              </View>
-            </View>
-
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setEditTarget(null)}
-                style={[styles.modalBtn, { borderColor: palette.border, borderWidth: 1 }]}
-              >
-                <Text style={{ color: palette.textSecondary, fontWeight: '600' }}>Cancelar</Text>
-              </Pressable>
-              <Pressable
-                onPress={confirmEdit}
-                disabled={submitting}
-                style={[styles.modalBtn, { backgroundColor: palette.primary }]}
-              >
-                {submitting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Guardar</Text>
-                )}
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Modal Apagar */}
-      <Modal
+      <FormModal
         visible={Boolean(deleteTarget)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setDeleteTarget(null)}
+        title="CANCELAR RESERVA"
+        error={deleteError}
+        submitting={submitting}
+        confirmLabel="Cancelar reserva"
+        cancelLabel="Voltar"
+        danger
+        onConfirm={confirmDelete}
+        onClose={() => setDeleteTarget(null)}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setDeleteTarget(null)}>
-          <Pressable
-            style={[styles.modalCard, { backgroundColor: palette.card }]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text style={[styles.modalTitle, { color: palette.tealText }]}>APAGAR RESERVA</Text>
-            <Text style={[styles.confirmBody, { color: palette.textSecondary }]}>
-              Tens a certeza que queres apagar a reserva do Spot {deleteTarget?.id_spot} em{' '}
-              {formatDatePt(deleteTarget?.data_evento)}? Esta ação não pode ser desfeita.
-            </Text>
-
-            {deleteError ? (
-              <View
-                style={[
-                  styles.errorBox,
-                  { backgroundColor: palette.dangerSoft, borderColor: palette.danger },
-                ]}
-              >
-                <Text style={{ color: palette.danger, fontSize: 13 }}>{deleteError}</Text>
-              </View>
-            ) : null}
-
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setDeleteTarget(null)}
-                style={[styles.modalBtn, { borderColor: palette.border, borderWidth: 1 }]}
-              >
-                <Text style={{ color: palette.textSecondary, fontWeight: '600' }}>Cancelar</Text>
-              </Pressable>
-              <Pressable
-                onPress={confirmDelete}
-                disabled={submitting}
-                style={[styles.modalBtn, { backgroundColor: palette.danger }]}
-              >
-                {submitting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Apagar</Text>
-                )}
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+        <Text style={[styles.confirmBody, { color: palette.textSecondary }]}>
+          Tens a certeza que queres cancelar a reserva do Spot {deleteTarget?.id_spot} em{' '}
+          {formatDatePt(deleteTarget?.data_evento)}? Esta ação não pode ser desfeita.
+        </Text>
+        {isAdmin ? (
+          <FormField
+            label="Motivo (o artista vai poder vê-lo)"
+            value={motivo}
+            onChangeText={setMotivo}
+            maxLength={255}
+          />
+        ) : null}
+      </FormModal>
     </View>
   );
 }
@@ -347,48 +300,13 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 8,
   },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    borderRadius: 16,
-    padding: 18,
-  },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    letterSpacing: 1.5,
-    marginBottom: 14,
-  },
   confirmBody: {
     fontSize: 14,
     lineHeight: 20,
     marginBottom: 16,
   },
-  errorBox: {
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 12,
-  },
   row: {
     flexDirection: 'row',
     gap: 10,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-    marginTop: 8,
-  },
-  modalBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
-    minWidth: 90,
-    alignItems: 'center',
   },
 });

@@ -13,30 +13,39 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import api from '../api/client';
+import {
+  atualizarPerfil,
+  deixarDeSeguir,
+  listarArtistas,
+  listarCategorias,
+  pedirLicenca,
+} from '../api/spotlight';
+import { Alerta } from '../components/Alerta';
 import { AppHeader } from '../components/AppHeader';
 import { DateTimeField } from '../components/DateTimeField';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SelectModal, SelectOption } from '../components/SelectModal';
-import { getDefaultApiUrl } from '../config/apiConfig';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { MainTabParamList, RootStackParamList } from '../navigation/types';
-import {
-  Categoria,
-  getArtistIdFromUser,
-  getArtistProfile,
-  Utilizador,
-} from '../types/models';
-import { extractApiError } from '../utils/errors';
+import { ArtistaLista, Categoria, EstadoLicenca } from '../types/models';
+import { mensagemDeErro } from '../utils/errors';
+import { formatDatePt } from '../utils/formatters';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Profile'>,
   NativeStackScreenProps<RootStackParamList>
 >;
 
+const ESTADOS_LICENCA: Record<EstadoLicenca, string> = {
+  pendente: 'A aguardar aprovação da Autarquia',
+  aprovada: 'Aprovada: podes reservar',
+  rejeitada: 'Rejeitada',
+  revogada: 'Revogada',
+};
+
 export function ProfileScreen({ navigation }: Props) {
-  const { user, fetchUser, setToken, logout, apiUrl, updateApiUrl } = useAuth();
+  const { user, fetchUser, changeEmail, logout } = useAuth();
   const { palette, isDark, setDarkMode } = useTheme();
 
   const [nomeUtilizador, setNomeUtilizador] = useState('');
@@ -54,11 +63,8 @@ export function ProfileScreen({ navigation }: Props) {
   const [savingArtist, setSavingArtist] = useState(false);
 
   const [categories, setCategories] = useState<Categoria[]>([]);
-  const [followedArtists, setFollowedArtists] = useState<Utilizador[]>([]);
+  const [followedArtists, setFollowedArtists] = useState<ArtistaLista[]>([]);
   const [refreshing, setRefreshing] = useState(false);
-
-  const [serverDraft, setServerDraft] = useState(apiUrl);
-  const [serverSavedMsg, setServerSavedMsg] = useState('');
 
   useEffect(() => {
     if (user) {
@@ -70,12 +76,9 @@ export function ProfileScreen({ navigation }: Props) {
 
   const loadExtraData = useCallback(async () => {
     try {
-      const [resCat, resFollowed] = await Promise.all([
-        api.get<{ data: Categoria[] }>('/categorias'),
-        api.get<{ data: Utilizador[] }>('/seguidores'),
-      ]);
-      setCategories(resCat.data?.data ?? []);
-      setFollowedArtists(resFollowed.data?.data ?? []);
+      const [categorias, artistas] = await Promise.all([listarCategorias(), listarArtistas()]);
+      setCategories(categorias);
+      setFollowedArtists(artistas.filter((a) => a.a_seguir));
     } catch {
       // Silenciar erro secundário
     }
@@ -109,20 +112,27 @@ export function ProfileScreen({ navigation }: Props) {
   };
 
   const handleSaveProfile = async () => {
+    if (!user) return;
+    const telemovel = numeroTelemovel.trim();
+    const novoEmail = email.trim().toLowerCase();
     try {
       setProfileMsg('');
       setProfileIsError(false);
       setSavingProfile(true);
-      await api.patch('/utilizadores/me', {
+      await atualizarPerfil(user.id_utilizador, {
         nome_utilizador: nomeUtilizador.trim(),
-        email: email.trim(),
-        numero_telemovel: numeroTelemovel.trim(),
+        numero_telemovel: telemovel || null,
       });
+      const porConfirmar = novoEmail !== user.email && (await changeEmail(novoEmail));
       await fetchUser();
-      setProfileMsg('Perfil atualizado com sucesso!');
+      setProfileMsg(
+        porConfirmar
+          ? 'Perfil atualizado. O email só muda depois de abrires o link de confirmação.'
+          : 'Perfil atualizado com sucesso!',
+      );
     } catch (err) {
       setProfileIsError(true);
-      setProfileMsg(extractApiError(err, 'Erro ao atualizar perfil.'));
+      setProfileMsg(mensagemDeErro(err, 'Erro ao atualizar perfil.'));
     } finally {
       setSavingProfile(false);
     }
@@ -139,34 +149,27 @@ export function ProfileScreen({ navigation }: Props) {
       setArtistMsg('');
       setArtistIsError(false);
       setSavingArtist(true);
-      const response = await api.post<{ bearerToken?: string }>('/artistas', {
+      await pedirLicenca({
         numero_licenca: numeroLicenca.trim(),
         validade_licenca: validadeLicenca,
         categoria_id: categoriaId,
       });
-
-      if (response.data?.bearerToken) {
-        await setToken(response.data.bearerToken);
-      }
+      setArtistMsg('Pedido enviado. Podes reservar quando a Autarquia aprovar a tua licença.');
       await fetchUser();
-      setArtistMsg('Parabéns! Foste promovido a Artista!');
     } catch (err) {
       setArtistIsError(true);
-      setArtistMsg(extractApiError(err, 'Erro ao submeter pedido.'));
+      setArtistMsg(mensagemDeErro(err, 'Erro ao submeter pedido.'));
     } finally {
       setSavingArtist(false);
     }
   };
 
-  const handleUnfollow = async (artistId: number | null) => {
-    if (!artistId) return;
+  const handleUnfollow = async (artistId: number) => {
     try {
-      await api.delete(`/seguidores/${artistId}`);
-      setFollowedArtists((prev) =>
-        prev.filter((a) => getArtistIdFromUser(a) !== artistId),
-      );
+      await deixarDeSeguir(artistId);
+      setFollowedArtists((prev) => prev.filter((a) => a.id_artista !== artistId));
     } catch (err) {
-      Alert.alert('Erro', extractApiError(err, 'Não foi possível deixar de seguir.'));
+      Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível deixar de seguir.'));
     }
   };
 
@@ -177,12 +180,7 @@ export function ProfileScreen({ navigation }: Props) {
     ]);
   };
 
-  const handleSaveServer = async () => {
-    const saved = await updateApiUrl(serverDraft);
-    setServerDraft(saved);
-    setServerSavedMsg(`Guardado: ${saved}`);
-    setTimeout(() => setServerSavedMsg(''), 3000);
-  };
+  const licenca = user?.artista;
 
   return (
     <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh} keyboardAware>
@@ -228,26 +226,7 @@ export function ProfileScreen({ navigation }: Props) {
       >
         <Text style={[styles.cardTitle, { color: palette.text }]}>Dados Pessoais</Text>
 
-        {profileMsg ? (
-          <View
-            style={[
-              styles.alert,
-              {
-                backgroundColor: profileIsError ? palette.dangerSoft : palette.successSoft,
-                borderColor: profileIsError ? palette.danger : palette.success,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                color: profileIsError ? palette.danger : palette.success,
-                fontSize: 13,
-              }}
-            >
-              {profileMsg}
-            </Text>
-          </View>
-        ) : null}
+        <Alerta texto={profileMsg} tipo={profileIsError ? 'erro' : 'sucesso'} />
 
         <View style={styles.field}>
           <Text style={[styles.label, { color: palette.textSecondary }]}>
@@ -308,7 +287,7 @@ export function ProfileScreen({ navigation }: Props) {
           disabled={savingProfile}
           style={[
             styles.primaryBtn,
-            { backgroundColor: palette.primary, opacity: savingProfile ? 0.6 : 1 },
+            { backgroundColor: palette.action, opacity: savingProfile ? 0.6 : 1 },
           ]}
         >
           {savingProfile ? (
@@ -319,12 +298,42 @@ export function ProfileScreen({ navigation }: Props) {
         </Pressable>
       </View>
 
+      {/* Estado da licença */}
+      {licenca ? (
+        <View
+          style={[styles.card, { backgroundColor: palette.card, borderColor: palette.action }]}
+        >
+          <Text style={[styles.cardTitle, { color: palette.text }]}>A minha licença</Text>
+          <Alerta texto={artistIsError ? '' : artistMsg} tipo="sucesso" />
+          {[
+            { label: 'Número', valor: licenca.numero_licenca },
+            { label: 'Válida até', valor: formatDatePt(licenca.validade_licenca) },
+            { label: 'Estado', valor: ESTADOS_LICENCA[licenca.estado_licenca] },
+            { label: 'Motivo', valor: licenca.motivo_estado },
+          ]
+            .filter(({ valor }) => valor)
+            .map(({ label, valor }) => (
+              <View key={label} style={styles.field}>
+                <Text style={[styles.licencaLabel, { color: palette.textSecondary }]}>{label}</Text>
+                <Text
+                  style={{
+                    color: label === 'Estado' ? palette.tealText : palette.text,
+                    fontSize: 14,
+                  }}
+                >
+                  {valor}
+                </Text>
+              </View>
+            ))}
+        </View>
+      ) : null}
+
       {/* Promover a Artista */}
       {user?.tipo === 'utilizador' ? (
         <View
           style={[
             styles.card,
-            { backgroundColor: palette.card, borderColor: palette.primary },
+            { backgroundColor: palette.card, borderColor: palette.action },
           ]}
         >
           <Text style={[styles.upgradeTitle, { color: palette.tealText }]}>
@@ -334,26 +343,7 @@ export function ProfileScreen({ navigation }: Props) {
             Regista a tua licença para te tornares um Artista Oficial Spotlight.
           </Text>
 
-          {artistMsg ? (
-            <View
-              style={[
-                styles.alert,
-                {
-                  backgroundColor: artistIsError ? palette.dangerSoft : palette.successSoft,
-                  borderColor: artistIsError ? palette.danger : palette.success,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: artistIsError ? palette.danger : palette.success,
-                  fontSize: 13,
-                }}
-              >
-                {artistMsg}
-              </Text>
-            </View>
-          ) : null}
+          <Alerta texto={artistMsg} tipo={artistIsError ? 'erro' : 'sucesso'} />
 
           <View style={styles.field}>
             <Text style={[styles.label, { color: palette.textSecondary }]}>
@@ -399,7 +389,7 @@ export function ProfileScreen({ navigation }: Props) {
             disabled={savingArtist}
             style={[
               styles.primaryBtn,
-              { backgroundColor: palette.primary, opacity: savingArtist ? 0.6 : 1 },
+              { backgroundColor: palette.action, opacity: savingArtist ? 0.6 : 1 },
             ]}
           >
             {savingArtist ? (
@@ -430,8 +420,6 @@ export function ProfileScreen({ navigation }: Props) {
         ) : (
           <View style={styles.followedList}>
             {followedArtists.map((artist) => {
-              const artObj = getArtistProfile(artist);
-              const artistId = getArtistIdFromUser(artist);
               return (
                 <View
                   key={artist.id_utilizador}
@@ -449,13 +437,14 @@ export function ProfileScreen({ navigation }: Props) {
                         {artist.nome_utilizador}
                       </Text>
                       <Text style={{ color: palette.tealText, fontSize: 12, fontWeight: '600' }}>
-                        {getCategoryName(artObj?.categoria_id)}
+                        {getCategoryName(artist.categoria_id)}
                       </Text>
                     </View>
                   </View>
 
                   <Pressable
-                    onPress={() => handleUnfollow(artistId)}
+                    onPress={() => handleUnfollow(artist.id_artista)}
+                    accessibilityLabel={`Deixar de seguir ${artist.nome_utilizador}`}
                     style={[styles.unfollowBtn, { backgroundColor: palette.dangerSoft }]}
                   >
                     <Ionicons name="person-remove-outline" size={18} color={palette.danger} />
@@ -467,7 +456,7 @@ export function ProfileScreen({ navigation }: Props) {
         )}
       </View>
 
-      {/* Preferências e Ligação */}
+      {/* Preferências */}
       <View
         style={[
           styles.card,
@@ -493,40 +482,6 @@ export function ProfileScreen({ navigation }: Props) {
           />
         </View>
 
-        <View style={styles.serverSection}>
-          <Text style={[styles.label, { color: palette.textSecondary }]}>
-            URL da API Backend:
-          </Text>
-          <TextInput
-            value={serverDraft}
-            onChangeText={setServerDraft}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder={getDefaultApiUrl()}
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                backgroundColor: palette.inputBg,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          {serverSavedMsg ? (
-            <Text style={{ color: palette.success, fontSize: 12, marginTop: 4 }}>
-              {serverSavedMsg}
-            </Text>
-          ) : null}
-          <Pressable
-            onPress={handleSaveServer}
-            style={[styles.secondaryBtn, { borderColor: palette.primary }]}
-          >
-            <Text style={{ color: palette.primary, fontWeight: '700', fontSize: 13 }}>
-              Atualizar URL da API
-            </Text>
-          </Pressable>
-        </View>
       </View>
     </ScreenWrapper>
   );
@@ -586,12 +541,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     marginBottom: 14,
-  },
-  alert: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 12,
   },
   field: {
     marginBottom: 12,
@@ -658,22 +607,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  licencaLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 16,
-  },
-  serverSection: {
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(148,163,184,0.35)',
-  },
-  secondaryBtn: {
-    marginTop: 10,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
   },
 });

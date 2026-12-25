@@ -1,20 +1,25 @@
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import api from '../api/client';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { listarArtistas, listarReservas, listarSpots } from '../api/spotlight';
 import { AppHeader } from '../components/AppHeader';
 import { OccupancyChart } from '../components/OccupancyChart';
 import { ReservasList } from '../components/ReservasList';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SpotMapCard } from '../components/SpotMapCard';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { MainTabParamList } from '../navigation/types';
 import { Reserva, Spot } from '../types/models';
+import { mensagemDeErro } from '../utils/errors';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Spots'>;
 
 export function SpotsScreen(_props: Props) {
   const { palette } = useTheme();
+  const { user } = useAuth();
+  const isAdmin = user?.tipo === 'admin';
+  const idArtista = user?.id_artista;
   const [selectedTab, setSelectedTab] = useState<'map' | 'reservations'>('map');
   const [selectedSpotId, setSelectedSpotId] = useState<number | null>(null);
   const [reservations, setReservations] = useState<Reserva[]>([]);
@@ -25,21 +30,26 @@ export function SpotsScreen(_props: Props) {
   const loadReservations = useCallback(async () => {
     try {
       setLoadingReservas(true);
-      const res = await api.get<{ data?: Reserva[] }>('/reservas/artista/me');
-      setReservations(res.status === 204 ? [] : res.data?.data ?? []);
-    } catch {
-      setReservations([]);
+      if (isAdmin) {
+        // A Autarquia vê todas as reservas, com o nome do artista.
+        const [todas, artistas] = await Promise.all([listarReservas(), listarArtistas()]);
+        const nomes = new Map(artistas.map((a) => [a.id_artista, a.nome_utilizador]));
+        setReservations(todas.map((r) => ({ ...r, nome_artista: nomes.get(r.id_artista) })));
+      } else if (idArtista) {
+        setReservations(await listarReservas({ id_artista: idArtista }));
+      }
+    } catch (err) {
+      Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível carregar as reservas.'));
     } finally {
       setLoadingReservas(false);
     }
-  }, []);
+  }, [isAdmin, idArtista]);
 
   const loadSpots = useCallback(async () => {
     try {
-      const res = await api.get<{ data: Spot[] }>('/spots');
-      setSpots(res.data?.data ?? []);
-    } catch {
-      setSpots([]);
+      setSpots(await listarSpots());
+    } catch (err) {
+      Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível carregar os spots.'));
     }
   }, []);
 
@@ -53,16 +63,6 @@ export function SpotsScreen(_props: Props) {
     setRefreshing(false);
   };
 
-  const reservationsWithLocal = useMemo(() => {
-    return reservations.map((reserva) => {
-      const spot = spots.find((s) => s.id_spot === reserva.id_spot);
-      return {
-        ...reserva,
-        spot_local: spot?.localizacao ?? 'Desconhecido',
-      };
-    });
-  }, [reservations, spots]);
-
   return (
     <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh}>
       <AppHeader title="Spots & Reservas" />
@@ -73,7 +73,7 @@ export function SpotsScreen(_props: Props) {
           onPress={() => setSelectedTab('map')}
           style={[
             styles.tabBtn,
-            selectedTab === 'map' && { borderBottomColor: palette.primary, borderBottomWidth: 2 },
+            selectedTab === 'map' && { borderBottomColor: palette.action, borderBottomWidth: 2 },
           ]}
         >
           <Text
@@ -94,7 +94,7 @@ export function SpotsScreen(_props: Props) {
           style={[
             styles.tabBtn,
             selectedTab === 'reservations' && {
-              borderBottomColor: palette.primary,
+              borderBottomColor: palette.action,
               borderBottomWidth: 2,
             },
           ]}
@@ -105,7 +105,7 @@ export function SpotsScreen(_props: Props) {
               { color: selectedTab === 'reservations' ? palette.tealText : palette.textMuted },
             ]}
           >
-            My Reservations
+            {isAdmin ? 'Reservas' : 'My Reservations'}
           </Text>
         </Pressable>
       </View>
@@ -122,7 +122,7 @@ export function SpotsScreen(_props: Props) {
         <ActivityIndicator size="large" color={palette.primary} style={{ marginTop: 28 }} />
       ) : (
         <ReservasList
-          reservations={reservationsWithLocal}
+          reservations={reservations}
           canManage
           onUpdated={loadReservations}
         />

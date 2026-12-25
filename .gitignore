@@ -39,3 +39,9 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# segredos e dados pessoais: nunca vão para o git
+.env
+.env.*
+!.env.example
+/supabase/dados.sql

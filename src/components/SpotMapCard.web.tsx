@@ -1,10 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import api from '../api/client';
+import { listarSpots } from '../api/spotlight';
 import { useTheme } from '../context/ThemeContext';
 import { Spot } from '../types/models';
-import { extractApiError } from '../utils/errors';
+import { mensagemDeErro } from '../utils/errors';
 import { getSpotStatus } from '../utils/formatters';
 
 interface SpotMapCardProps {
@@ -30,13 +30,13 @@ export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps)
     async function loadSpots() {
       try {
         setLoading(true);
-        const response = await api.get<{ data: Spot[] }>('/spots');
+        const response = await listarSpots();
         if (mounted) {
-          setSpots(response.data?.data ?? []);
+          setSpots(response);
         }
       } catch (err) {
         if (mounted) {
-          setError(extractApiError(err, 'Não foi possível carregar os spots.'));
+          setError(mensagemDeErro(err, 'Não foi possível carregar os spots.'));
         }
       } finally {
         if (mounted) {
