@@ -9,6 +9,9 @@ Versão mobile da aplicação **SpotLight** desenvolvida em **React Native**, **
 - `src/api/spotlight.ts` — Todos os pedidos à base de dados
 - `supabase/migrations/` — Tabelas, permissões (RLS) e regras de negócio em SQL
 - `src/context/AuthContext.tsx` e `src/context/ThemeContext.tsx` — Gestão de autenticação e modo claro/escuro
+- `src/hooks/` — Carregamento de dados por ecrã (`useDados`) e paginação (`usePaginacao`)
+- `src/utils/regras.ts` e `src/utils/avisos.ts` — Horas livres e regras de cada spot; avisos do artista
+- `src/components/` — Componentes partilhados, com os do perfil em `perfil/` e os da administração em `admin/`
 - `src/navigation/AppNavigator.tsx` — Navegação por Stack + Bottom Tabs por cargo (`utilizador`, `artista`, `admin`)
 - `src/screens/`:
   - `LoginScreen.tsx` / `RegisterScreen.tsx`
@@ -36,3 +39,11 @@ Nunca uses aqui a `secret key` / `service_role`: tudo o que começa por `EXPO_PU
 1. `npm install`
 2. `npx expo start`
 3. Lê o QR Code com a app **Expo Go** (Android ou iOS).
+
+## Verificações
+
+```bash
+npm run lint
+npm run typecheck
+npx expo-doctor
+```

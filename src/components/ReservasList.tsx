@@ -7,9 +7,16 @@ import { useTheme } from '../context/ThemeContext';
 import { Reserva } from '../types/models';
 import { mensagemDeErro } from '../utils/errors';
 import { formatDatePt, isPastReservation } from '../utils/formatters';
+import { horasAte } from '../utils/regras';
 import { DateTimeField } from './DateTimeField';
 import { FormField } from './FormField';
 import { FormModal } from './FormModal';
+import { Segmentos } from './Segmentos';
+
+type Vista = 'proximas' | 'passadas' | 'canceladas';
+
+// Regra da base de dados: o artista só altera ou cancela até 24 horas antes.
+const HORAS_LIMITE = 24;
 
 interface ReservasListProps {
   reservations: Reserva[];
@@ -34,6 +41,18 @@ export function ReservasList({
   const [deleteError, setDeleteError] = useState('');
   const [motivo, setMotivo] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const [vista, setVista] = useState<Vista>('proximas');
+
+  const grupos: Record<Vista, Reserva[]> = { proximas: [], passadas: [], canceladas: [] };
+  for (const reserva of reservations) {
+    if (reserva.estado === 'cancelada') grupos.canceladas.push(reserva);
+    else if (isPastReservation(reserva.data_evento, reserva.hora_fim)) grupos.passadas.push(reserva);
+    else grupos.proximas.push(reserva);
+  }
+  grupos.passadas.reverse();
+  grupos.canceladas.reverse();
+  const visiveis = grupos[vista];
 
   const openEdit = (reserva: Reserva) => {
     setEditError('');
@@ -85,15 +104,25 @@ export function ReservasList({
 
   return (
     <View>
-      <View style={styles.countRow}>
-        <View style={[styles.countPill, { backgroundColor: palette.accentSoft }]}>
-          <Text style={{ color: palette.tealText, fontWeight: '700', fontSize: 13 }}>
-            {reservations.length} {reservations.length === 1 ? 'reserva' : 'reservas'}
-          </Text>
-        </View>
-      </View>
+      <Segmentos
+        opcoes={[
+          { valor: 'proximas', label: 'Próximas', total: grupos.proximas.length },
+          { valor: 'passadas', label: 'Passadas', total: grupos.passadas.length },
+          ...(canManage
+            ? [
+                {
+                  valor: 'canceladas' as const,
+                  label: 'Canceladas',
+                  total: grupos.canceladas.length,
+                },
+              ]
+            : []),
+        ]}
+        valor={vista}
+        onChange={setVista}
+      />
 
-      {reservations.length === 0 ? (
+      {visiveis.length === 0 ? (
         <View
           style={[
             styles.emptyCard,
@@ -101,13 +130,15 @@ export function ReservasList({
           ]}
         >
           <Text style={{ color: palette.textMuted, fontStyle: 'italic', fontSize: 14 }}>
-            Nenhuma reserva encontrada de momento.
+            Nenhuma reserva nesta lista.
           </Text>
         </View>
       ) : (
         <View style={styles.list}>
-          {reservations.map((item) => {
-            const past = isPastReservation(item.data_evento, item.hora_fim);
+          {visiveis.map((item) => {
+            const encerrada = vista !== 'proximas';
+            const dentroDoPrazo =
+              isAdmin || horasAte(item.data_evento, item.hora_inicio) >= HORAS_LIMITE;
             return (
               <View
                 key={item.id_reserva}
@@ -136,22 +167,34 @@ export function ReservasList({
                   <View
                     style={[
                       styles.statusBadge,
-                      { backgroundColor: past ? palette.dangerSoft : palette.successSoft },
+                      { backgroundColor: encerrada ? palette.surfaceMuted : palette.successSoft },
                     ]}
                   >
                     <Text
                       style={{
-                        color: past ? palette.danger : palette.success,
+                        color: encerrada ? palette.textMuted : palette.success,
                         fontSize: 11,
                         fontWeight: '700',
                       }}
                     >
-                      {past ? 'Passada' : 'Agendada'}
+                      {{ proximas: 'Agendada', passadas: 'Passada', canceladas: 'Cancelada' }[vista]}
                     </Text>
                   </View>
                 </View>
 
-                {canManage ? (
+                {vista === 'canceladas' && item.motivo_cancelamento ? (
+                  <Text style={[styles.metaText, { color: palette.danger }]}>
+                    Motivo: {item.motivo_cancelamento}
+                  </Text>
+                ) : null}
+
+                {canManage && !encerrada && !dentroDoPrazo ? (
+                  <Text style={[styles.metaText, { color: palette.textMuted }]}>
+                    Faltam menos de {HORAS_LIMITE} horas: já não podes alterar nem cancelar.
+                  </Text>
+                ) : null}
+
+                {canManage && !encerrada && dentroDoPrazo ? (
                   <View style={[styles.actionsRow, { borderTopColor: palette.border }]}>
                     {!isAdmin ? (
                       <Pressable
@@ -242,15 +285,6 @@ export function ReservasList({
 }
 
 const styles = StyleSheet.create({
-  countRow: {
-    flexDirection: 'row',
-    marginBottom: 12,
-  },
-  countPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
   emptyCard: {
     borderRadius: 14,
     borderWidth: 1,

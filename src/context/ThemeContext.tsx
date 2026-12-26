@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { darkPalette, lightPalette, ThemePalette } from '../theme/colors';
 
 const DARK_MODE_STORAGE_KEY = '@spotlight_dark_mode';
@@ -30,23 +30,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const setDarkMode = (value: boolean) => {
+  const setDarkMode = useCallback((value: boolean) => {
     setIsDark(value);
     AsyncStorage.setItem(DARK_MODE_STORAGE_KEY, value ? '1' : '0').catch(() => undefined);
-  };
-
-  const toggleTheme = () => {
-    setDarkMode(!isDark);
-  };
+  }, []);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
       isDark,
       palette: isDark ? darkPalette : lightPalette,
-      toggleTheme,
+      toggleTheme: () => setDarkMode(!isDark),
       setDarkMode,
     }),
-    [isDark],
+    [isDark, setDarkMode],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

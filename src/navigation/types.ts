@@ -8,7 +8,7 @@ export type AuthStackParamList = {
 export type MainTabParamList = {
   Home: undefined;
   Artistas: undefined;
-  Spots: undefined;
+  Spots: { id_spot?: number } | undefined;
   Ocorrencias: undefined;
   Profile: undefined;
 };

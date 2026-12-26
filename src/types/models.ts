@@ -76,6 +76,9 @@ export interface Reserva {
   data_evento: string;
   hora_inicio: string;
   hora_fim: string;
+  estado: 'ativa' | 'cancelada';
+  cancelada_por: number | null;
+  motivo_cancelamento: string | null;
   // Preenchido na app, para a vista da Autarquia.
   nome_artista?: string;
 }

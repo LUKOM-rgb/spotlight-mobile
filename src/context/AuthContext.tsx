@@ -23,9 +23,12 @@ interface AuthContextValue {
   register: (payload: RegisterPayload) => Promise<boolean>;
   // Devolve true se o novo email ainda tem de ser confirmado.
   changeEmail: (email: string) => Promise<boolean>;
+  changePassword: (password: string) => Promise<void>;
   fetchUser: () => Promise<void>;
   logout: () => Promise<void>;
 }
+
+const ERRO_PERFIL = 'Não foi possível carregar o teu perfil.';
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
@@ -58,13 +61,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(await obterPerfil(authId));
       setProfileError('');
     } catch (err) {
-      setProfileError(mensagemDeErro(err, 'Não foi possível carregar o teu perfil.'));
+      setProfileError(mensagemDeErro(err, ERRO_PERFIL));
     }
   }, [authId]);
 
   useEffect(() => {
-    void fetchUser();
-  }, [fetchUser]);
+    if (!authId) return;
+    let ativo = true;
+    obterPerfil(authId)
+      .then((perfil) => {
+        if (!ativo) return;
+        setProfile(perfil);
+        setProfileError('');
+      })
+      .catch((err) => {
+        if (ativo) setProfileError(mensagemDeErro(err, ERRO_PERFIL));
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [authId]);
 
   const login = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
@@ -94,6 +110,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return Boolean(data.user.new_email);
   }, []);
 
+  const changePassword = useCallback(async (password: string) => {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw error;
+  }, []);
+
   const logout = useCallback(async () => {
     // Só termina a sessão deste dispositivo.
     await supabase.auth.signOut({ scope: 'local' });
@@ -108,10 +129,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       register,
       changeEmail,
+      changePassword,
       fetchUser,
       logout,
     }),
-    [user, sessionLoaded, authId, profileError, login, register, changeEmail, fetchUser, logout],
+    [
+      user,
+      sessionLoaded,
+      authId,
+      profileError,
+      login,
+      register,
+      changeEmail,
+      changePassword,
+      fetchUser,
+      logout,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

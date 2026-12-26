@@ -1,7 +1,9 @@
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { listarArtistas, listarReservas, listarSpots } from '../api/spotlight';
+import { Alerta } from '../components/Alerta';
 import { AppHeader } from '../components/AppHeader';
 import { OccupancyChart } from '../components/OccupancyChart';
 import { ReservasList } from '../components/ReservasList';
@@ -9,65 +11,68 @@ import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SpotMapCard } from '../components/SpotMapCard';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useDados } from '../hooks/useDados';
 import { MainTabParamList } from '../navigation/types';
 import { Reserva, Spot } from '../types/models';
-import { mensagemDeErro } from '../utils/errors';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Spots'>;
 
-export function SpotsScreen(_props: Props) {
+export function SpotsScreen({ navigation, route }: Props) {
   const { palette } = useTheme();
-  const { user } = useAuth();
+  const { user, fetchUser } = useAuth();
   const isAdmin = user?.tipo === 'admin';
   const idArtista = user?.id_artista;
   const [selectedTab, setSelectedTab] = useState<'map' | 'reservations'>('map');
   const [selectedSpotId, setSelectedSpotId] = useState<number | null>(null);
-  const [reservations, setReservations] = useState<Reserva[]>([]);
-  const [spots, setSpots] = useState<Spot[]>([]);
-  const [loadingReservas, setLoadingReservas] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
 
-  const loadReservations = useCallback(async () => {
-    try {
-      setLoadingReservas(true);
-      if (isAdmin) {
-        // A Autarquia vê todas as reservas, com o nome do artista.
-        const [todas, artistas] = await Promise.all([listarReservas(), listarArtistas()]);
-        const nomes = new Map(artistas.map((a) => [a.id_artista, a.nome_utilizador]));
-        setReservations(todas.map((r) => ({ ...r, nome_artista: nomes.get(r.id_artista) })));
-      } else if (idArtista) {
-        setReservations(await listarReservas({ id_artista: idArtista }));
-      }
-    } catch (err) {
-      Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível carregar as reservas.'));
-    } finally {
-      setLoadingReservas(false);
+  const obterReservas = useCallback(async (): Promise<Reserva[]> => {
+    if (isAdmin) {
+      const [todas, artistas] = await Promise.all([
+        listarReservas({}, { canceladas: true }),
+        listarArtistas(),
+      ]);
+      const nomes = new Map(artistas.map((a) => [a.id_artista, a.nome_utilizador]));
+      return todas.map((r) => ({ ...r, nome_artista: nomes.get(r.id_artista) }));
     }
+    return idArtista ? listarReservas({ id_artista: idArtista }, { canceladas: true }) : [];
   }, [isAdmin, idArtista]);
 
-  const loadSpots = useCallback(async () => {
-    try {
-      setSpots(await listarSpots());
-    } catch (err) {
-      Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível carregar os spots.'));
-    }
-  }, []);
+  const reservas = useDados<Reserva[]>(
+    obterReservas,
+    [],
+    'Não foi possível carregar as reservas.',
+  );
+  const spots = useDados<Spot[]>(listarSpots, [], 'Não foi possível carregar os spots.');
 
-  useEffect(() => {
-    void Promise.all([loadReservations(), loadSpots()]);
-  }, [loadReservations, loadSpots]);
+  // A Autarquia pode ter decidido a licença entretanto.
+  useFocusEffect(
+    useCallback(() => {
+      void fetchUser();
+    }, [fetchUser]),
+  );
 
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await Promise.all([loadReservations(), loadSpots()]);
-    setRefreshing(false);
+  // Spot escolhido no mapa do Início.
+  const idPedido = route.params?.id_spot;
+  useFocusEffect(
+    useCallback(() => {
+      if (!idPedido) return;
+      setSelectedSpotId(idPedido);
+      setSelectedTab('map');
+      navigation.setParams({ id_spot: undefined });
+    }, [idPedido, navigation]),
+  );
+
+  const onRefresh = () => {
+    // A ocupação tem os seus próprios dados: a nova chave volta a carregá-la.
+    setRefreshCount((n) => n + 1);
+    void Promise.all([reservas.atualizar(), spots.atualizar(), fetchUser()]);
   };
 
   return (
-    <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh}>
+    <ScreenWrapper refreshing={reservas.aAtualizar || spots.aAtualizar} onRefresh={onRefresh}>
       <AppHeader title="Spots & Reservas" />
 
-      {/* Sub-tabs */}
       <View style={[styles.tabBar, { borderBottomColor: palette.border }]}>
         <Pressable
           onPress={() => setSelectedTab('map')}
@@ -89,7 +94,7 @@ export function SpotsScreen(_props: Props) {
         <Pressable
           onPress={() => {
             setSelectedTab('reservations');
-            void loadReservations();
+            void reservas.recarregar();
           }}
           style={[
             styles.tabBtn,
@@ -112,20 +117,32 @@ export function SpotsScreen(_props: Props) {
 
       {selectedTab === 'map' ? (
         <View>
-          <SpotMapCard spotsOverride={spots} onSpotSelected={setSelectedSpotId} />
-          <OccupancyChart
-            selectedSpotId={selectedSpotId}
-            onReservationCreated={loadReservations}
+          <SpotMapCard
+            spots={spots.dados}
+            loading={spots.aCarregar}
+            error={spots.erro}
+            selectedId={selectedSpotId}
+            onSpotSelected={setSelectedSpotId}
           />
+          {selectedSpotId ? (
+            <OccupancyChart
+              key={refreshCount}
+              spotId={selectedSpotId}
+              onReservationCreated={() => void reservas.recarregar()}
+            />
+          ) : null}
         </View>
-      ) : loadingReservas ? (
+      ) : reservas.aCarregar ? (
         <ActivityIndicator size="large" color={palette.primary} style={{ marginTop: 28 }} />
       ) : (
-        <ReservasList
-          reservations={reservations}
-          canManage
-          onUpdated={loadReservations}
-        />
+        <>
+          <Alerta texto={reservas.erro} />
+          <ReservasList
+            reservations={reservas.dados}
+            canManage
+            onUpdated={() => void reservas.recarregar()}
+          />
+        </>
       )}
     </ScreenWrapper>
   );

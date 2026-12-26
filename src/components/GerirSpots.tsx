@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   atualizarRegrasGlobais,
@@ -11,6 +11,7 @@ import {
   obterRegrasSpot,
 } from '../api/spotlight';
 import { useTheme } from '../context/ThemeContext';
+import { useDados } from '../hooks/useDados';
 import { Categoria, RegrasGlobais, Spot } from '../types/models';
 import { mensagemDeErro } from '../utils/errors';
 import { Alerta } from './Alerta';
@@ -54,16 +55,23 @@ function paraInteiro(texto: string, campo: string): number {
 const inteiroOuNulo = (texto: string, campo: string) =>
   texto.trim() ? paraInteiro(texto, campo) : null;
 
+const VAZIO = { spots: [] as Spot[], globais: null as RegrasGlobais | null };
+
+async function obterDados(): Promise<typeof VAZIO> {
+  const [spots, globais] = await Promise.all([
+    listarSpots({ inativos: true }),
+    obterRegrasGlobais(),
+  ]);
+  return { spots, globais };
+}
+
 interface GerirSpotsProps {
   categorias: Categoria[];
 }
 
 export function GerirSpots({ categorias }: GerirSpotsProps) {
   const { palette } = useTheme();
-  const [spots, setSpots] = useState<Spot[]>([]);
-  const [globais, setGlobais] = useState<RegrasGlobais | null>(null);
   const [formGlobais, setFormGlobais] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
   const [aberto, setAberto] = useState(false);
   const [form, setForm] = useState(FORM_VAZIO);
   const [aGuardar, setAGuardar] = useState(false);
@@ -72,23 +80,13 @@ export function GerirSpots({ categorias }: GerirSpotsProps) {
 
   const alterar = (dados: Partial<typeof FORM_VAZIO>) => setForm((f) => ({ ...f, ...dados }));
 
-  const carregar = useCallback(async () => {
-    const [novosSpots, regras] = await Promise.all([
-      listarSpots({ inativos: true }),
-      obterRegrasGlobais(),
-    ]);
-    setSpots(novosSpots);
-    setGlobais(regras);
-    setFormGlobais(
-      Object.fromEntries(CAMPOS_GLOBAIS.map(({ campo }) => [campo, String(regras[campo])])),
-    );
-  }, []);
-
-  useEffect(() => {
-    carregar()
-      .catch((err) => setErro(mensagemDeErro(err)))
-      .finally(() => setLoading(false));
-  }, [carregar]);
+  const {
+    dados,
+    erro: erroAoCarregar,
+    aCarregar,
+    recarregar,
+  } = useDados<{ spots: Spot[]; globais: RegrasGlobais | null }>(obterDados, VAZIO);
+  const { spots, globais } = dados;
 
   // Corre uma operação, mostra o resultado e atualiza a lista.
   const executar = async (operacao: () => Promise<void>, sucesso: string): Promise<boolean> => {
@@ -97,7 +95,7 @@ export function GerirSpots({ categorias }: GerirSpotsProps) {
     setAGuardar(true);
     try {
       await operacao();
-      await carregar();
+      await recarregar();
       setAviso(sucesso);
       return true;
     } catch (err) {
@@ -186,12 +184,17 @@ export function GerirSpots({ categorias }: GerirSpotsProps) {
   const reativar = (spot: Spot) =>
     executar(() => atualizarSpot(spot.id_spot, { ativo: true }), 'Spot reativado.');
 
+  // Só o que foi escrito; o resto mostra o valor guardado.
+  const valorGlobal = (campo: keyof RegrasGlobais) =>
+    formGlobais[campo] ?? String(globais?.[campo] ?? '');
+
   const guardarGlobais = () =>
     executar(async () => {
       const valores = Object.fromEntries(
-        CAMPOS_GLOBAIS.map(({ campo, label }) => [campo, paraInteiro(formGlobais[campo], label)]),
+        CAMPOS_GLOBAIS.map(({ campo, label }) => [campo, paraInteiro(valorGlobal(campo), label)]),
       ) as unknown as RegrasGlobais;
       await atualizarRegrasGlobais(valores);
+      setFormGlobais({});
     }, 'Regras gerais atualizadas.');
 
   const alternarCategoria = (id: number) =>
@@ -201,7 +204,7 @@ export function GerirSpots({ categorias }: GerirSpotsProps) {
         : [...form.categorias_permitidas, id],
     });
 
-  if (loading) {
+  if (aCarregar) {
     return <ActivityIndicator size="large" color={palette.action} style={{ marginTop: 32 }} />;
   }
 
@@ -214,7 +217,7 @@ export function GerirSpots({ categorias }: GerirSpotsProps) {
         <Text style={styles.buttonText}>Novo spot</Text>
       </Pressable>
 
-      <Alerta texto={aberto ? '' : erro} />
+      <Alerta texto={aberto ? '' : erro || erroAoCarregar} />
       <Alerta texto={aviso} tipo="sucesso" />
 
       {spots.length === 0 ? (
@@ -268,7 +271,7 @@ export function GerirSpots({ categorias }: GerirSpotsProps) {
               key={campo}
               label={label}
               keyboardType="number-pad"
-              value={formGlobais[campo]}
+              value={valorGlobal(campo)}
               onChangeText={(texto) => setFormGlobais((f) => ({ ...f, [campo]: texto }))}
             />
           ))}

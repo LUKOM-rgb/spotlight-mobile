@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,16 +19,23 @@ import {
   listarReservas,
   listarUtilizadores,
   removerArtista,
+  removerOcorrencia,
   removerUtilizador,
 } from '../api/spotlight';
+import { AdminResumo } from '../components/admin/AdminResumo';
+import { GerirCategorias } from '../components/admin/GerirCategorias';
 import { Alerta } from '../components/Alerta';
+import { EstadoOcorrenciaBadge } from '../components/EstadoOcorrenciaBadge';
 import { FormField } from '../components/FormField';
 import { FormModal } from '../components/FormModal';
 import { GerirSpots } from '../components/GerirSpots';
 import { Pagination } from '../components/Pagination';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SelectModal, SelectOption } from '../components/SelectModal';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useDados } from '../hooks/useDados';
+import { usePaginacao } from '../hooks/usePaginacao';
 import { RootStackParamList } from '../navigation/types';
 import {
   ArtistaLista,
@@ -44,7 +51,14 @@ import { mensagemDeErro } from '../utils/errors';
 import { formatDatePt } from '../utils/formatters';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'AdminPanel'>;
-type AdminSection = 'ocorrencias' | 'reservas' | 'artistas' | 'utilizadores' | 'spots';
+type AdminSection =
+  | 'ocorrencias'
+  | 'reservas'
+  | 'artistas'
+  | 'utilizadores'
+  | 'spots'
+  | 'categorias'
+  | 'resumo';
 type ArtistSort = 'followersDesc' | 'followersAsc' | 'nameAsc';
 type UserSort = 'dateDesc' | 'dateAsc' | 'nameAsc';
 
@@ -62,38 +76,60 @@ const LICENCA_OPTIONS: SelectOption<EstadoLicenca | ''>[] = [
   { label: 'Revogadas', value: 'revogada' },
 ];
 
+const FILTRO_ESTADO_OPTIONS: SelectOption<OcorrenciaEstado | ''>[] = [
+  { label: 'Todos os estados', value: '' },
+  ...ESTADO_OPTIONS,
+];
+
+const VAZIO = {
+  ocorrencias: [] as Ocorrencia[],
+  reservas: [] as Reserva[],
+  artistas: [] as ArtistaLista[],
+  categorias: [] as Categoria[],
+  utilizadores: [] as Utilizador[],
+};
+
+async function obterDados(): Promise<typeof VAZIO> {
+  const [ocorrencias, reservas, artistas, categorias, utilizadores] = await Promise.all([
+    listarOcorrencias(),
+    listarReservas({}, { canceladas: true }),
+    listarArtistas(),
+    listarCategorias({ inativas: true }),
+    listarUtilizadores(),
+  ]);
+  return { ocorrencias, reservas, artistas, categorias, utilizadores };
+}
+
 export function AdminPanelScreen(_props: Props) {
   const { palette } = useTheme();
   const [section, setSection] = useState<AdminSection>('ocorrencias');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
 
-  const [ocorrencias, setOcorrencias] = useState<Ocorrencia[]>([]);
-  const [reservas, setReservas] = useState<Reserva[]>([]);
-  const [artists, setArtists] = useState<ArtistaLista[]>([]);
-  const [categories, setCategories] = useState<Categoria[]>([]);
-  const [users, setUsers] = useState<Utilizador[]>([]);
+  const { user } = useAuth();
+  const { dados, setDados, erro, aCarregar, aAtualizar, recarregar, atualizar } = useDados(
+    obterDados,
+    VAZIO,
+    'Erro ao carregar os dados de administração.',
+  );
+  const { ocorrencias, artistas: artists, categorias: categories, utilizadores: users } = dados;
+  const reservas = useMemo(
+    () => dados.reservas.filter((r) => r.estado === 'ativa'),
+    [dados.reservas],
+  );
 
-  // Paginação e filtros
-  const [reservasPage, setReservasPage] = useState(1);
-  const [ocorrenciasPage, setOcorrenciasPage] = useState(1);
-  const [artistsPage, setArtistsPage] = useState(1);
-  const [usersPage, setUsersPage] = useState(1);
-
+  const [estadoFilter, setEstadoFilter] = useState<OcorrenciaEstado | ''>('');
   const [artistCategoryFilter, setArtistCategoryFilter] = useState<number | ''>('');
   const [licencaFilter, setLicencaFilter] = useState<EstadoLicenca | ''>('');
   const [artistSortBy, setArtistSortBy] = useState<ArtistSort>('followersDesc');
+  const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<UserRole | ''>('');
   const [userSortBy, setUserSortBy] = useState<UserSort>('dateDesc');
 
-  // Edição de ocorrência
   const [editingOcorrencia, setEditingOcorrencia] = useState<Ocorrencia | null>(null);
   const [editingEstado, setEditingEstado] = useState<OcorrenciaEstado>('pendente');
   const [ocorrenciaFeedback, setOcorrenciaFeedback] = useState('');
   const [ocorrenciaError, setOcorrenciaError] = useState('');
 
-  // Decisão sobre uma licença que exige motivo
   const [decisao, setDecisao] = useState<{
     artist: ArtistaLista;
     estado: 'rejeitada' | 'revogada';
@@ -102,54 +138,19 @@ export function AdminPanelScreen(_props: Props) {
   const [licencaFeedback, setLicencaFeedback] = useState('');
   const [licencaError, setLicencaError] = useState('');
 
-  const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    try {
-      setLoadError('');
-      const [novasOcorrencias, novasReservas, artistas, categorias, utilizadores] =
-        await Promise.all([
-          listarOcorrencias(),
-          listarReservas(),
-          listarArtistas(),
-          listarCategorias(),
-          listarUtilizadores(),
-        ]);
-      setOcorrencias(novasOcorrencias);
-      setReservas(novasReservas);
-      setArtists(artistas);
-      setCategories(categorias);
-      setUsers(utilizadores);
-    } catch (err) {
-      setLoadError(mensagemDeErro(err, 'Erro ao carregar os dados de administração.'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
+  const onRefresh = () => {
     // Os spots têm os seus próprios dados: a nova chave volta a carregá-los.
     setRefreshCount((n) => n + 1);
-    await loadAll();
-    setRefreshing(false);
+    void atualizar();
   };
-
-  useEffect(() => {
-    setArtistsPage(1);
-  }, [artistCategoryFilter, licencaFilter, artistSortBy]);
-
-  useEffect(() => {
-    setUsersPage(1);
-  }, [userRoleFilter, userSortBy]);
 
   const getArtistName = (artistaId: number) =>
     artists.find((a) => a.id_artista === artistaId)?.nome_utilizador ?? `Artista #${artistaId}`;
+
+  const getUserName = (id: number) =>
+    users.find((u) => u.id_utilizador === id)?.nome_utilizador ?? `Utilizador #${id}`;
 
   const getCategoryName = (catId?: number) =>
     categories.find((c) => c.categoria_id === catId)?.nome_categoria ?? `ID: ${catId ?? 'N/A'}`;
@@ -160,16 +161,16 @@ export function AdminPanelScreen(_props: Props) {
       setSubmitting(true);
       setOcorrenciaError('');
       await atualizarEstadoOcorrencia(editingOcorrencia.id_ocorrencia, editingEstado);
-      setOcorrencias((prev) =>
-        prev.map((o) =>
+      setDados((prev) => ({
+        ...prev,
+        ocorrencias: prev.ocorrencias.map((o) =>
           o.id_ocorrencia === editingOcorrencia.id_ocorrencia
             ? { ...o, estado_ocorrencia: editingEstado }
             : o,
         ),
-      );
+      }));
       setEditingOcorrencia(null);
       setOcorrenciaFeedback('Estado atualizado com sucesso!');
-      setTimeout(() => setOcorrenciaFeedback(''), 3000);
     } catch (err) {
       setOcorrenciaError(mensagemDeErro(err, 'Erro ao atualizar estado.'));
     } finally {
@@ -187,11 +188,12 @@ export function AdminPanelScreen(_props: Props) {
     setSubmitting(true);
     try {
       await decidirLicenca(artist.id_artista, estado, motivoDecisao);
-      setArtists((prev) =>
-        prev.map((a) =>
+      setDados((prev) => ({
+        ...prev,
+        artistas: prev.artistas.map((a) =>
           a.id_artista === artist.id_artista ? { ...a, estado_licenca: estado } : a,
         ),
-      );
+      }));
       setDecisao(null);
       setLicencaFeedback(`Licença de ${artist.nome_utilizador}: ${estado}.`);
     } catch (err) {
@@ -199,6 +201,29 @@ export function AdminPanelScreen(_props: Props) {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleDeleteOcorrencia = (ocorrencia: Ocorrencia) => {
+    Alert.alert(
+      'Remover Ocorrência',
+      `Remover a ocorrência #${ocorrencia.id_ocorrencia}? Esta ação é irreversível.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Remover',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await removerOcorrencia(ocorrencia.id_ocorrencia);
+              await recarregar();
+              setOcorrenciaFeedback('Ocorrência removida.');
+            } catch (err) {
+              Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível remover a ocorrência.'));
+            }
+          },
+        },
+      ],
+    );
   };
 
   const handleDeleteArtist = (artist: ArtistaLista) => {
@@ -214,7 +239,7 @@ export function AdminPanelScreen(_props: Props) {
             try {
               await removerArtista(artist.id_artista);
               // A conta volta a "utilizador" e as reservas desaparecem: recarrega tudo.
-              await loadAll();
+              await recarregar();
             } catch (err) {
               Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível remover o artista.'));
             }
@@ -236,7 +261,7 @@ export function AdminPanelScreen(_props: Props) {
           onPress: async () => {
             try {
               await removerUtilizador(target.id_utilizador);
-              await loadAll();
+              await recarregar();
             } catch (err) {
               Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível remover o utilizador.'));
             }
@@ -246,7 +271,11 @@ export function AdminPanelScreen(_props: Props) {
     );
   };
 
-  // Dados processados + paginação
+  const processedOcorrencias = useMemo(
+    () => ocorrencias.filter((o) => !estadoFilter || o.estado_ocorrencia === estadoFilter),
+    [ocorrencias, estadoFilter],
+  );
+
   const processedArtists = useMemo(() => {
     let list = [...artists];
     if (artistCategoryFilter !== '') {
@@ -264,7 +293,10 @@ export function AdminPanelScreen(_props: Props) {
   }, [artists, artistCategoryFilter, licencaFilter, artistSortBy]);
 
   const processedUsers = useMemo(() => {
-    let list = [...users];
+    const termo = userSearch.trim().toLowerCase();
+    let list = users.filter((u) =>
+      `${u.nome_utilizador} ${u.email}`.toLowerCase().includes(termo),
+    );
     if (userRoleFilter !== '') {
       list = list.filter((u) => u.tipo === userRoleFilter);
     }
@@ -275,19 +307,12 @@ export function AdminPanelScreen(_props: Props) {
       return userSortBy === 'dateDesc' ? tB - tA : tA - tB;
     });
     return list;
-  }, [users, userRoleFilter, userSortBy]);
+  }, [users, userSearch, userRoleFilter, userSortBy]);
 
-  const paginatedOcorrencias = ocorrencias.slice((ocorrenciasPage - 1) * 5, ocorrenciasPage * 5);
-  const ocorrenciasTotalPages = Math.max(1, Math.ceil(ocorrencias.length / 5));
-
-  const paginatedReservas = reservas.slice((reservasPage - 1) * 9, reservasPage * 9);
-  const reservasTotalPages = Math.max(1, Math.ceil(reservas.length / 9));
-
-  const paginatedArtists = processedArtists.slice((artistsPage - 1) * 5, artistsPage * 5);
-  const artistsTotalPages = Math.max(1, Math.ceil(processedArtists.length / 5));
-
-  const paginatedUsers = processedUsers.slice((usersPage - 1) * 5, usersPage * 5);
-  const usersTotalPages = Math.max(1, Math.ceil(processedUsers.length / 5));
+  const paginaOcorrencias = usePaginacao(processedOcorrencias, 5);
+  const paginaReservas = usePaginacao(reservas, 9);
+  const paginaArtistas = usePaginacao(processedArtists, 5);
+  const paginaUtilizadores = usePaginacao(processedUsers, 5);
 
   const sections: { key: AdminSection; label: string; count?: number }[] = [
     { key: 'ocorrencias', label: 'Ocorrências', count: ocorrencias.length },
@@ -295,10 +320,12 @@ export function AdminPanelScreen(_props: Props) {
     { key: 'artistas', label: 'Artistas', count: artists.length },
     { key: 'utilizadores', label: 'Utilizadores', count: users.length },
     { key: 'spots', label: 'Spots e regras' },
+    { key: 'categorias', label: 'Categorias', count: categories.length },
+    { key: 'resumo', label: 'Resumo' },
   ];
 
   return (
-    <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh}>
+    <ScreenWrapper refreshing={aAtualizar} onRefresh={onRefresh}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -333,36 +360,38 @@ export function AdminPanelScreen(_props: Props) {
         })}
       </ScrollView>
 
-      <Alerta texto={loadError} />
+      <Alerta texto={erro} />
 
-      {loading ? (
+      {aCarregar ? (
         <ActivityIndicator size="large" color={palette.primary} style={{ marginTop: 32 }} />
       ) : null}
 
-      {/* OCORRÊNCIAS */}
-      {!loading && section === 'ocorrencias' ? (
+      {!aCarregar && section === 'ocorrencias' ? (
         <View style={styles.sectionBody}>
+          <View
+            style={[
+              styles.filterCard,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}
+          >
+            <SelectModal
+              label="Estado da ocorrência"
+              options={FILTRO_ESTADO_OPTIONS}
+              selectedValue={estadoFilter}
+              onSelect={(valor) => {
+                setEstadoFilter(valor);
+                paginaOcorrencias.setPagina(1);
+              }}
+            />
+          </View>
           <Alerta texto={ocorrenciaFeedback} tipo="sucesso" />
 
-          {paginatedOcorrencias.length === 0 ? (
+          {paginaOcorrencias.itens.length === 0 ? (
             <Text style={[styles.empty, { color: palette.textMuted }]}>
               Nenhuma ocorrência registada.
             </Text>
           ) : (
-            paginatedOcorrencias.map((oc) => {
-              const badgeColor =
-                oc.estado_ocorrencia === 'resolvida'
-                  ? palette.success
-                  : oc.estado_ocorrencia === 'em progresso'
-                    ? palette.warning
-                    : palette.danger;
-              const badgeBg =
-                oc.estado_ocorrencia === 'resolvida'
-                  ? palette.successSoft
-                  : oc.estado_ocorrencia === 'em progresso'
-                    ? palette.warningSoft
-                    : palette.dangerSoft;
-
+            paginaOcorrencias.itens.map((oc) => {
               return (
                 <View
                   key={oc.id_ocorrencia}
@@ -380,45 +409,52 @@ export function AdminPanelScreen(_props: Props) {
                         Local: {oc.local_ocorrencia}
                       </Text>
                       <Text style={[styles.itemSub, { color: palette.textMuted }]}>
-                        {oc.data_ocorrencia} @ {oc.hora_ocorrencia}
+                        {formatDatePt(oc.data_ocorrencia)} às {oc.hora_ocorrencia.slice(0, 5)} ·{' '}
+                        {getUserName(oc.id_utilizador)}
                       </Text>
                     </View>
                     <Pressable
                       onPress={() => {
                         setOcorrenciaError('');
+                        setOcorrenciaFeedback('');
                         setEditingOcorrencia(oc);
                         setEditingEstado(oc.estado_ocorrencia);
                       }}
+                      accessibilityLabel={`Mudar estado da ocorrência ${oc.id_ocorrencia}`}
                       style={[styles.iconBtn, { backgroundColor: palette.surfaceMuted }]}
                     >
                       <Ionicons name="pencil-outline" size={16} color={palette.primary} />
                     </Pressable>
+                    <Pressable
+                      onPress={() => handleDeleteOcorrencia(oc)}
+                      accessibilityLabel={`Remover ocorrência ${oc.id_ocorrencia}`}
+                      style={[styles.iconBtn, { backgroundColor: palette.dangerSoft }]}
+                    >
+                      <Ionicons name="trash-outline" size={16} color={palette.danger} />
+                    </Pressable>
                   </View>
 
-                  <View style={styles.badgeRow}>
-                    <View style={[styles.badge, { backgroundColor: badgeBg }]}>
-                      <Text style={{ color: badgeColor, fontSize: 11, fontWeight: '700' }}>
-                        {oc.estado_ocorrencia.toUpperCase()}
-                      </Text>
-                    </View>
-                  </View>
+                  <EstadoOcorrenciaBadge estado={oc.estado_ocorrencia} />
                 </View>
               );
             })
           )}
-          <Pagination page={ocorrenciasPage} total={ocorrenciasTotalPages} onChange={setOcorrenciasPage} />
+          <Pagination
+            page={paginaOcorrencias.pagina}
+            total={paginaOcorrencias.total}
+            onChange={paginaOcorrencias.setPagina}
+          />
         </View>
       ) : null}
 
-      {/* RESERVAS */}
-      {!loading && section === 'reservas' ? (
+      {!aCarregar && section === 'reservas' ? (
         <View style={styles.sectionBody}>
-          {paginatedReservas.length === 0 ? (
+          {paginaReservas.itens.length === 0 ? (
             <Text style={[styles.empty, { color: palette.textMuted }]}>
               Nenhuma reserva encontrada de momento.
             </Text>
           ) : (
-            paginatedReservas.map((r) => (
+            paginaReservas.itens.map((r) => (
               <View
                 key={r.id_reserva}
                 style={[styles.reservaCard, { backgroundColor: palette.action }]}
@@ -431,12 +467,15 @@ export function AdminPanelScreen(_props: Props) {
               </View>
             ))
           )}
-          <Pagination page={reservasPage} total={reservasTotalPages} onChange={setReservasPage} />
+          <Pagination
+            page={paginaReservas.pagina}
+            total={paginaReservas.total}
+            onChange={paginaReservas.setPagina}
+          />
         </View>
       ) : null}
 
-      {/* ARTISTAS */}
-      {!loading && section === 'artistas' ? (
+      {!aCarregar && section === 'artistas' ? (
         <View style={styles.sectionBody}>
           <View
             style={[
@@ -454,13 +493,19 @@ export function AdminPanelScreen(_props: Props) {
                 })),
               ]}
               selectedValue={artistCategoryFilter}
-              onSelect={setArtistCategoryFilter}
+              onSelect={(valor) => {
+                setArtistCategoryFilter(valor);
+                paginaArtistas.setPagina(1);
+              }}
             />
             <SelectModal
               label="Estado da licença"
               options={LICENCA_OPTIONS}
               selectedValue={licencaFilter}
-              onSelect={setLicencaFilter}
+              onSelect={(valor) => {
+                setLicencaFilter(valor);
+                paginaArtistas.setPagina(1);
+              }}
             />
             <SelectModal
               label="Ordenação"
@@ -470,19 +515,22 @@ export function AdminPanelScreen(_props: Props) {
                 { label: 'Nome (A-Z)', value: 'nameAsc' as const },
               ]}
               selectedValue={artistSortBy}
-              onSelect={setArtistSortBy}
+              onSelect={(valor) => {
+                setArtistSortBy(valor);
+                paginaArtistas.setPagina(1);
+              }}
             />
           </View>
 
           <Alerta texto={licencaFeedback} tipo="sucesso" />
           <Alerta texto={decisao ? '' : licencaError} />
 
-          {paginatedArtists.length === 0 ? (
+          {paginaArtistas.itens.length === 0 ? (
             <Text style={[styles.empty, { color: palette.textMuted }]}>
               Nenhum artista registado.
             </Text>
           ) : (
-            paginatedArtists.map((artist) => {
+            paginaArtistas.itens.map((artist) => {
               const estado = artist.estado_licenca;
               const cor =
                 estado === 'aprovada'
@@ -555,12 +603,15 @@ export function AdminPanelScreen(_props: Props) {
               );
             })
           )}
-          <Pagination page={artistsPage} total={artistsTotalPages} onChange={setArtistsPage} />
+          <Pagination
+            page={paginaArtistas.pagina}
+            total={paginaArtistas.total}
+            onChange={paginaArtistas.setPagina}
+          />
         </View>
       ) : null}
 
-      {/* UTILIZADORES */}
-      {!loading && section === 'utilizadores' ? (
+      {!aCarregar && section === 'utilizadores' ? (
         <View style={styles.sectionBody}>
           <View
             style={[
@@ -568,6 +619,17 @@ export function AdminPanelScreen(_props: Props) {
               { backgroundColor: palette.card, borderColor: palette.border },
             ]}
           >
+            <FormField
+              label="Pesquisar"
+              placeholder="Nome ou email"
+              value={userSearch}
+              onChangeText={(texto) => {
+                setUserSearch(texto);
+                paginaUtilizadores.setPagina(1);
+              }}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
             <SelectModal
               label="Cargo"
               options={[
@@ -577,7 +639,10 @@ export function AdminPanelScreen(_props: Props) {
                 { label: 'Utilizador', value: 'utilizador' as const },
               ]}
               selectedValue={userRoleFilter}
-              onSelect={setUserRoleFilter}
+              onSelect={(valor) => {
+                setUserRoleFilter(valor);
+                paginaUtilizadores.setPagina(1);
+              }}
             />
             <SelectModal
               label="Ordenação"
@@ -587,16 +652,19 @@ export function AdminPanelScreen(_props: Props) {
                 { label: 'Nome (A-Z)', value: 'nameAsc' as const },
               ]}
               selectedValue={userSortBy}
-              onSelect={setUserSortBy}
+              onSelect={(valor) => {
+                setUserSortBy(valor);
+                paginaUtilizadores.setPagina(1);
+              }}
             />
           </View>
 
-          {paginatedUsers.length === 0 ? (
+          {paginaUtilizadores.itens.length === 0 ? (
             <Text style={[styles.empty, { color: palette.textMuted }]}>
               Nenhum utilizador registado.
             </Text>
           ) : (
-            paginatedUsers.map((u) => (
+            paginaUtilizadores.itens.map((u) => (
               <View
                 key={u.id_utilizador}
                 style={[
@@ -616,12 +684,15 @@ export function AdminPanelScreen(_props: Props) {
                       Tel: {u.numero_telemovel || 'N/A'} · Registo: {formatDatePt(u.data_registo)}
                     </Text>
                   </View>
-                  <Pressable
-                    onPress={() => handleDeleteUser(u)}
-                    style={[styles.iconBtn, { backgroundColor: palette.dangerSoft }]}
-                  >
-                    <Ionicons name="trash-outline" size={16} color={palette.danger} />
-                  </Pressable>
+                  {u.id_utilizador !== user?.id_utilizador ? (
+                    <Pressable
+                      onPress={() => handleDeleteUser(u)}
+                      accessibilityLabel={`Remover utilizador ${u.nome_utilizador}`}
+                      style={[styles.iconBtn, { backgroundColor: palette.dangerSoft }]}
+                    >
+                      <Ionicons name="trash-outline" size={16} color={palette.danger} />
+                    </Pressable>
+                  ) : null}
                 </View>
 
                 <View style={styles.badgeRow}>
@@ -657,12 +728,25 @@ export function AdminPanelScreen(_props: Props) {
               </View>
             ))
           )}
-          <Pagination page={usersPage} total={usersTotalPages} onChange={setUsersPage} />
+          <Pagination
+            page={paginaUtilizadores.pagina}
+            total={paginaUtilizadores.total}
+            onChange={paginaUtilizadores.setPagina}
+          />
         </View>
       ) : null}
 
-      {/* SPOTS */}
-      {section === 'spots' ? <GerirSpots key={refreshCount} categorias={categories} /> : null}
+      {section === 'spots' ? (
+        <GerirSpots key={refreshCount} categorias={categories.filter((c) => c.ativa)} />
+      ) : null}
+
+      {!aCarregar && section === 'categorias' ? (
+        <GerirCategorias categorias={categories} onUpdated={recarregar} />
+      ) : null}
+
+      {!aCarregar && section === 'resumo' ? (
+        <AdminResumo reservas={dados.reservas} ocorrencias={ocorrencias} artistas={artists} />
+      ) : null}
 
       <FormModal
         visible={Boolean(editingOcorrencia)}

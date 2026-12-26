@@ -1,149 +1,223 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { criarReserva, listarReservas, obterSpot } from '../api/spotlight';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import {
+  criarReserva,
+  listarCategorias,
+  listarReservas,
+  obterRegrasGlobais,
+  obterRegrasSpot,
+  obterSpot,
+} from '../api/spotlight';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { Reserva } from '../types/models';
+import { useDados } from '../hooks/useDados';
+import { Categoria, Reserva, Spot } from '../types/models';
 import { mensagemDeErro } from '../utils/errors';
-import { formatIsoDate, hoursToLabel, timeToHours } from '../utils/formatters';
+import { formatIsoDate, hoursToLabel, minutesToTime, timeToHours } from '../utils/formatters';
+import {
+  blocosDoDia,
+  combinarRegras,
+  escolherBloco,
+  impedimento,
+  Intervalo,
+  RegrasEfetivas,
+} from '../utils/regras';
 import { Alerta } from './Alerta';
+import { BotaoAcao } from './BotaoAcao';
 import { DateTimeField } from './DateTimeField';
+import { HorarioPicker } from './HorarioPicker';
 
 interface OccupancyChartProps {
-  selectedSpotId: number | null;
+  spotId: number;
   onReservationCreated?: () => void;
 }
 
-export function OccupancyChart({ selectedSpotId, onReservationCreated }: OccupancyChartProps) {
+interface DadosDoDia {
+  chave: string;
+  spot: Spot;
+  regras: RegrasEfetivas;
+  categorias: Categoria[];
+  reservas: Reserva[];
+}
+
+// A chave liga a mensagem ao spot e ao dia: ao mudar de um deles, deixa de aparecer.
+interface Mensagem {
+  chave: string;
+  tipo: 'erro' | 'sucesso';
+  texto: string;
+}
+
+function amanha(): string {
+  const data = new Date();
+  data.setDate(data.getDate() + 1);
+  return formatIsoDate(data);
+}
+
+export function OccupancyChart({ spotId, onReservationCreated }: OccupancyChartProps) {
   const { palette } = useTheme();
   const { user } = useAuth();
   const podeReservar = user?.tipo === 'artista';
-  const [date, setDate] = useState<string>(() => formatIsoDate(new Date()));
-  const [startTime, setStartTime] = useState<string>('');
-  const [endTime, setEndTime] = useState<string>('');
-  const [openHour, setOpenHour] = useState<number>(8);
-  const [closeHour, setCloseHour] = useState<number>(22);
-  const [dayReservations, setDayReservations] = useState<Reserva[]>([]);
-  const [loadingChart, setLoadingChart] = useState(false);
+  const [date, setDate] = useState(() => (podeReservar ? amanha() : formatIsoDate(new Date())));
+  const [escolha, setEscolha] = useState<(Intervalo & { chave: string }) | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [mensagem, setMensagem] = useState<Mensagem | null>(null);
 
-  const loadSpotAndReservations = useCallback(async () => {
-    if (!selectedSpotId || !date) return;
-    try {
-      setLoadingChart(true);
-      const [spot, reservas] = await Promise.all([
-        obterSpot(selectedSpotId),
-        listarReservas({ id_spot: selectedSpotId, data_evento: date }),
-      ]);
-      setOpenHour(Math.max(0, Math.floor(timeToHours(spot.abertura))));
-      setCloseHour(Math.min(24, Math.ceil(timeToHours(spot.fecho))));
-      setDayReservations(reservas);
-    } catch {
-      setDayReservations([]);
-    } finally {
-      setLoadingChart(false);
-    }
-  }, [selectedSpotId, date]);
+  const chave = `${spotId}|${date}`;
 
-  useEffect(() => {
-    void loadSpotAndReservations();
-  }, [loadSpotAndReservations]);
+  const obter = useCallback(async (): Promise<DadosDoDia> => {
+    const [spot, globais, doSpot, categorias, reservas] = await Promise.all([
+      obterSpot(spotId),
+      obterRegrasGlobais(),
+      obterRegrasSpot(spotId),
+      listarCategorias({ inativas: true }),
+      listarReservas({ id_spot: spotId, data_evento: date }),
+    ]);
+    return {
+      chave: `${spotId}|${date}`,
+      spot,
+      regras: combinarRegras(globais, doSpot),
+      categorias,
+      reservas,
+    };
+  }, [spotId, date]);
 
-  if (!selectedSpotId) {
-    return null;
+  const { dados, erro, recarregar } = useDados<DadosDoDia | null>(
+    obter,
+    null,
+    'Não foi possível carregar a ocupação do spot.',
+  );
+
+  const mostrar = (tipo: Mensagem['tipo'], texto: string) => setMensagem({ chave, tipo, texto });
+
+  const cartao = { backgroundColor: palette.card, borderColor: palette.border };
+  const cabecalho = (
+    <>
+      <Text style={[styles.heading, { color: palette.tealText }]}>
+        {podeReservar ? 'RESERVAR SPOT' : 'OCUPAÇÃO DO SPOT'} #{spotId}
+      </Text>
+      <DateTimeField label="Data do Evento" mode="date" value={date} onChange={setDate} />
+      <Alerta texto={erro} />
+    </>
+  );
+
+  // Os dados do spot ou do dia anterior não servem para o que está escolhido agora.
+  if (!dados || dados.chave !== chave) {
+    return (
+      <View style={[styles.card, cartao]}>
+        {cabecalho}
+        {erro ? null : <ActivityIndicator color={palette.primary} style={{ margin: 12 }} />}
+      </View>
+    );
   }
 
-  const minHour = Math.max(0, openHour - 1);
-  const maxHour = Math.min(24, closeHour + 1);
+  const { spot, regras, categorias, reservas } = dados;
+  const minHour = Math.max(0, Math.floor(timeToHours(spot.abertura)) - 1);
+  const maxHour = Math.min(24, Math.ceil(timeToHours(spot.fecho)) + 1);
   const totalSpan = Math.max(1, maxHour - minHour);
 
-  const handleSubmit = async () => {
-    setErrorMsg('');
-    setSuccessMsg('');
+  const blocos = blocosDoDia(spot, regras, date, reservas);
+  const selecao = escolha?.chave === chave ? escolha : null;
+  const duracao = selecao ? selecao.fim - selecao.inicio : 0;
+  const bloqueio = podeReservar ? impedimento(user.artista, regras, date) : '';
 
-    if (!date || !startTime || !endTime) {
-      setErrorMsg('Por favor preenche todos os campos.');
+  const permitidas = categorias
+    .filter((c) => regras.categorias_permitidas.includes(c.categoria_id))
+    .map((c) => c.nome_categoria);
+  const linhasRegras = [
+    `Horário: ${spot.abertura.slice(0, 5)} - ${spot.fecho.slice(0, 5)}`,
+    `Duração: ${regras.duracao_min_min} a ${regras.duracao_max_min} minutos`,
+    `Antecedência mínima: ${regras.antecedencia_reserva_horas} horas`,
+    `Ruído máximo: ${regras.ruido_max_db} dB`,
+    `Artes permitidas: ${permitidas.length > 0 ? permitidas.join(', ') : 'todas'}`,
+    ...(regras.observacoes ? [`Observações: ${regras.observacoes}`] : []),
+  ];
+
+  const tocarBloco = (inicio: number) => {
+    setMensagem(null);
+    const nova = escolherBloco(blocos, regras, selecao, inicio);
+    setEscolha(nova && { ...nova, chave });
+  };
+
+  const handleSubmit = async () => {
+    setMensagem(null);
+    if (!selecao) {
+      mostrar('erro', 'Escolhe a hora da reserva.');
       return;
     }
-
+    if (duracao < regras.duracao_min_min || duracao > regras.duracao_max_min) {
+      mostrar(
+        'erro',
+        `A reserva deve ter entre ${regras.duracao_min_min} e ${regras.duracao_max_min} minutos.`,
+      );
+      return;
+    }
+    setSubmitting(true);
     try {
-      setSubmitting(true);
       await criarReserva({
-        id_spot: selectedSpotId,
+        id_spot: spotId,
         data_evento: date,
-        hora_inicio: startTime,
-        hora_fim: endTime,
+        hora_inicio: minutesToTime(selecao.inicio),
+        hora_fim: minutesToTime(selecao.fim),
       });
-      setSuccessMsg('Reserva criada com sucesso!');
-      setStartTime('');
-      setEndTime('');
-      await loadSpotAndReservations();
+      mostrar('sucesso', 'Reserva criada com sucesso!');
+      setEscolha(null);
       onReservationCreated?.();
     } catch (err) {
-      setErrorMsg(mensagemDeErro(err, 'Erro ao criar reserva.'));
+      mostrar('erro', mensagemDeErro(err, 'Erro ao criar reserva.'));
     } finally {
       setSubmitting(false);
     }
+    // Também depois de um erro: outra pessoa pode ter ocupado a hora entretanto.
+    await recarregar();
   };
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: palette.card,
-          borderColor: palette.border,
-        },
-      ]}
-    >
-      <Text style={[styles.heading, { color: palette.tealText }]}>
-        {podeReservar ? 'RESERVAR SPOT' : 'OCUPAÇÃO DO SPOT'} #{selectedSpotId}
-      </Text>
+    <View style={[styles.card, cartao]}>
+      {cabecalho}
 
-      <DateTimeField label="Data do Evento" mode="date" value={date} onChange={setDate} />
+      <View style={[styles.regras, { backgroundColor: palette.surfaceMuted }]}>
+        <Text style={[styles.regrasTitulo, { color: palette.text }]}>Regras deste spot</Text>
+        {linhasRegras.map((linha) => (
+          <Text key={linha} style={[styles.regra, { color: palette.textSecondary }]}>
+            {linha}
+          </Text>
+        ))}
+      </View>
 
       {podeReservar ? (
         <>
-          <View style={styles.row}>
-            <View style={styles.half}>
-              <DateTimeField
-                label="Hora de Início"
-                mode="time"
-                halfHours
-                value={startTime}
-                onChange={setStartTime}
+          <Alerta texto={bloqueio} />
+          {bloqueio ? null : (
+            <>
+              <Text style={[styles.ajuda, { color: palette.textMuted }]}>
+                Toca na hora de início e depois no último bloco que queres ocupar.
+              </Text>
+              <HorarioPicker blocos={blocos} selecao={selecao} onPress={tocarBloco} />
+              {blocos.some((b) => b.disponivel) ? null : (
+                <Text style={[styles.ajuda, { color: palette.textMuted }]}>
+                  Não há horas livres neste dia. Experimenta outra data.
+                </Text>
+              )}
+              {selecao ? (
+                <Text style={[styles.selecao, { color: palette.tealText }]}>
+                  {minutesToTime(selecao.inicio)} - {minutesToTime(selecao.fim)} ({duracao} min)
+                </Text>
+              ) : null}
+            </>
+          )}
+          {mensagem?.chave === chave ? (
+            <Alerta texto={mensagem.texto} tipo={mensagem.tipo} />
+          ) : null}
+          {bloqueio ? null : (
+            <View style={styles.confirmar}>
+              <BotaoAcao
+                label="Confirmar Reserva"
+                onPress={() => void handleSubmit()}
+                aGuardar={submitting}
+                disabled={!selecao}
               />
             </View>
-            <View style={styles.half}>
-              <DateTimeField
-                label="Hora de Fim"
-                mode="time"
-                halfHours
-                value={endTime}
-                onChange={setEndTime}
-              />
-            </View>
-          </View>
-
-          <Alerta texto={errorMsg} />
-          <Alerta texto={successMsg} tipo="sucesso" />
-
-          <Pressable
-            onPress={handleSubmit}
-            disabled={submitting}
-            style={[
-              styles.submitBtn,
-              { backgroundColor: palette.action, opacity: submitting ? 0.65 : 1 },
-            ]}
-          >
-            {submitting ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <Text style={styles.submitBtnText}>Confirmar Reserva</Text>
-            )}
-          </Pressable>
+          )}
         </>
       ) : null}
 
@@ -152,17 +226,14 @@ export function OccupancyChart({ selectedSpotId, onReservationCreated }: Occupan
           OCUPAÇÃO DO DIA SELECIONADO
         </Text>
 
-        {loadingChart ? (
-          <ActivityIndicator color={palette.primary} style={{ marginVertical: 12 }} />
-        ) : (
-          <>
+        <>
             <View
               style={[
                 styles.timelineTrack,
                 { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
               ]}
             >
-              {dayReservations.map((res) => {
+              {reservas.map((res) => {
                 const startH = timeToHours(res.hora_inicio);
                 const endH = timeToHours(res.hora_fim);
                 const clampedStart = Math.max(minHour, Math.min(maxHour, startH));
@@ -197,13 +268,13 @@ export function OccupancyChart({ selectedSpotId, onReservationCreated }: Occupan
               </Text>
             </View>
 
-            {dayReservations.length === 0 ? (
+            {reservas.length === 0 ? (
               <Text style={[styles.emptyText, { color: palette.textMuted }]}>
                 Sem reservas para este dia.
               </Text>
             ) : (
               <View style={styles.slotsWrap}>
-                {dayReservations.map((r) => (
+                {reservas.map((r) => (
                   <View
                     key={r.id_reserva}
                     style={[styles.slotChip, { backgroundColor: palette.accentSoft }]}
@@ -215,8 +286,7 @@ export function OccupancyChart({ selectedSpotId, onReservationCreated }: Occupan
                 ))}
               </View>
             )}
-          </>
-        )}
+        </>
       </View>
     </View>
   );
@@ -235,25 +305,12 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
     marginBottom: 14,
   },
-  row: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  half: {
-    flex: 1,
-  },
-  submitBtn: {
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 18,
-  },
-  submitBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
-  },
+  regras: { borderRadius: 10, padding: 12, marginBottom: 14, gap: 3 },
+  regrasTitulo: { fontSize: 13, fontWeight: '700', marginBottom: 3 },
+  regra: { fontSize: 12, lineHeight: 17 },
+  ajuda: { fontSize: 12, marginBottom: 8 },
+  selecao: { fontSize: 15, fontWeight: '700', marginBottom: 12 },
+  confirmar: { marginBottom: 18 },
   chartSection: {
     gap: 8,
   },

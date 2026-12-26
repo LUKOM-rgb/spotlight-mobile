@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { CompositeScreenProps } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   deixarDeSeguir,
@@ -11,12 +11,16 @@ import {
   listarReservas,
   seguir,
 } from '../api/spotlight';
+import { Alerta } from '../components/Alerta';
 import { AppHeader } from '../components/AppHeader';
+import { FormField } from '../components/FormField';
 import { Pagination } from '../components/Pagination';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SelectModal, SelectOption } from '../components/SelectModal';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useDados } from '../hooks/useDados';
+import { usePaginacao } from '../hooks/usePaginacao';
 import { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { ArtistaLista, Categoria, Reserva } from '../types/models';
 import { mensagemDeErro } from '../utils/errors';
@@ -30,55 +34,39 @@ type ArtistSort = 'followersDesc' | 'followersAsc' | 'nameAsc';
 
 const ITEMS_PER_PAGE = 8;
 
+const VAZIO = {
+  artistas: [] as ArtistaLista[],
+  categorias: [] as Categoria[],
+  reservas: [] as Reserva[],
+};
+
+async function obterDados(): Promise<typeof VAZIO> {
+  const [artistas, categorias, reservas] = await Promise.all([
+    listarArtistas(),
+    listarCategorias({ inativas: true }),
+    listarReservas(),
+  ]);
+  return { artistas, categorias, reservas };
+}
+
 export function ArtistasScreen({ navigation }: Props) {
   const { palette } = useTheme();
   const { user } = useAuth();
+  const { dados, setDados, erro, aCarregar, aAtualizar, atualizar } = useDados(
+    obterDados,
+    VAZIO,
+    'Não foi possível carregar os artistas.',
+  );
+  const { artistas: artistsList, categorias: categoriesList, reservas: reservationsList } = dados;
 
-  const [artistsList, setArtistsList] = useState<ArtistaLista[]>([]);
-  const [categoriesList, setCategoriesList] = useState<Categoria[]>([]);
-  const [reservationsList, setReservationsList] = useState<Reserva[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
+  const [pesquisa, setPesquisa] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<number | ''>('');
   const [sortBy, setSortBy] = useState<ArtistSort>('followersDesc');
-  const [currentPage, setCurrentPage] = useState(1);
-
-  const loadData = useCallback(async () => {
-    try {
-      const [artistas, categorias, reservas] = await Promise.all([
-        listarArtistas(),
-        listarCategorias(),
-        listarReservas(),
-      ]);
-      setArtistsList(artistas);
-      setCategoriesList(categorias);
-      setReservationsList(reservas);
-    } catch (err) {
-      Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível carregar os artistas.'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await loadData();
-    setRefreshing(false);
-  };
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [selectedCategory, sortBy]);
 
   const categoryOptions = useMemo<SelectOption<number | ''>[]>(
     () => [
       { label: 'Todas as Categorias', value: '' },
-      ...categoriesList.map((c) => ({
+      ...categoriesList.filter((c) => c.ativa).map((c) => ({
         label: c.nome_categoria,
         value: c.categoria_id,
       })),
@@ -102,7 +90,8 @@ export function ArtistasScreen({ navigation }: Props) {
     reservationsList.filter((r) => r.id_artista === artistaId).length;
 
   const processedArtists = useMemo(() => {
-    let result = [...artistsList];
+    const termo = pesquisa.trim().toLowerCase();
+    let result = artistsList.filter((a) => a.nome_utilizador.toLowerCase().includes(termo));
 
     if (selectedCategory !== '') {
       result = result.filter((artist) => artist.categoria_id === selectedCategory);
@@ -115,21 +104,17 @@ export function ArtistasScreen({ navigation }: Props) {
     });
 
     return result;
-  }, [artistsList, selectedCategory, sortBy]);
+  }, [artistsList, pesquisa, selectedCategory, sortBy]);
 
-  const totalPages = Math.max(1, Math.ceil(processedArtists.length / ITEMS_PER_PAGE));
-
-  const paginatedArtists = useMemo(() => {
-    const start = (currentPage - 1) * ITEMS_PER_PAGE;
-    return processedArtists.slice(start, start + ITEMS_PER_PAGE);
-  }, [processedArtists, currentPage]);
+  const { itens, pagina, total, setPagina } = usePaginacao(processedArtists, ITEMS_PER_PAGE);
 
   const handleToggleFollow = async (artist: ArtistaLista) => {
     const { id_artista, a_seguir } = artist;
     try {
       await (a_seguir ? deixarDeSeguir(id_artista) : seguir(id_artista));
-      setArtistsList((prev) =>
-        prev.map((item) =>
+      setDados((prev) => ({
+        ...prev,
+        artistas: prev.artistas.map((item) =>
           item.id_artista === id_artista
             ? {
                 ...item,
@@ -138,14 +123,14 @@ export function ArtistasScreen({ navigation }: Props) {
               }
             : item,
         ),
-      );
+      }));
     } catch (err) {
       Alert.alert('Erro', mensagemDeErro(err, 'Erro ao tentar seguir o artista.'));
     }
   };
 
   return (
-    <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh}>
+    <ScreenWrapper refreshing={aAtualizar} onRefresh={() => void atualizar()}>
       <AppHeader title="Artistas" subtitle={`${processedArtists.length} registados`} />
 
       <Text style={[styles.pageHeading, { color: palette.heading }]}>ARTISTAS</Text>
@@ -156,13 +141,27 @@ export function ArtistasScreen({ navigation }: Props) {
           { backgroundColor: palette.card, borderColor: palette.border },
         ]}
       >
+        <FormField
+          label="Pesquisar"
+          placeholder="Nome do artista"
+          value={pesquisa}
+          onChangeText={(texto) => {
+            setPesquisa(texto);
+            setPagina(1);
+          }}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
         <View style={styles.filterRow}>
           <View style={styles.filterCol}>
             <SelectModal
               label="Categoria"
               options={categoryOptions}
               selectedValue={selectedCategory}
-              onSelect={setSelectedCategory}
+              onSelect={(valor) => {
+                setSelectedCategory(valor);
+                setPagina(1);
+              }}
               iconName="filter-outline"
             />
           </View>
@@ -171,16 +170,21 @@ export function ArtistasScreen({ navigation }: Props) {
               label="Ordenar por"
               options={sortOptions}
               selectedValue={sortBy}
-              onSelect={setSortBy}
+              onSelect={(valor) => {
+                setSortBy(valor);
+                setPagina(1);
+              }}
               iconName="swap-vertical-outline"
             />
           </View>
         </View>
       </View>
 
-      {loading ? (
+      <Alerta texto={erro} />
+
+      {aCarregar ? (
         <ActivityIndicator size="large" color={palette.primary} style={{ marginTop: 32 }} />
-      ) : paginatedArtists.length === 0 ? (
+      ) : itens.length === 0 ? (
         <View
           style={[
             styles.emptyCard,
@@ -193,7 +197,7 @@ export function ArtistasScreen({ navigation }: Props) {
         </View>
       ) : (
         <View style={styles.list}>
-          {paginatedArtists.map((artist) => {
+          {itens.map((artist) => {
             const followersCount = artist.total_seguidores;
             const following = artist.a_seguir;
             const isSelf = artist.id_artista === user?.id_artista;
@@ -263,7 +267,7 @@ export function ArtistasScreen({ navigation }: Props) {
         </View>
       )}
 
-      <Pagination page={currentPage} total={totalPages} onChange={setCurrentPage} />
+      <Pagination page={pagina} total={total} onChange={setPagina} />
     </ScreenWrapper>
   );
 }

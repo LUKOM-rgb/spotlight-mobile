@@ -1,17 +1,25 @@
 import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import React, { useCallback, useEffect, useState } from 'react';
+import { CompositeScreenProps, useFocusEffect } from '@react-navigation/native';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { useCallback, useState } from 'react';
 import { ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
-import { listarArtistas } from '../api/spotlight';
+import { listarArtistas, listarReservas, listarSpots } from '../api/spotlight';
 import { AppHeader } from '../components/AppHeader';
+import { AvisosList } from '../components/AvisosList';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SpotMapCard } from '../components/SpotMapCard';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { MainTabParamList } from '../navigation/types';
-import { ArtistaLista } from '../types/models';
+import { useDados } from '../hooks/useDados';
+import { MainTabParamList, RootStackParamList } from '../navigation/types';
+import { ArtistaLista, Reserva, Spot } from '../types/models';
+import { criarAvisos } from '../utils/avisos';
 
-type Props = BottomTabScreenProps<MainTabParamList, 'Home'>;
+type Props = CompositeScreenProps<
+  BottomTabScreenProps<MainTabParamList, 'Home'>,
+  NativeStackScreenProps<RootStackParamList>
+>;
 
 const PROBLEM_CARDS = [
   {
@@ -34,44 +42,55 @@ const PROBLEM_CARDS = [
 
 export function HomeScreen({ navigation }: Props) {
   const { palette } = useTheme();
-  const { user } = useAuth();
-  const [popularArtists, setPopularArtists] = useState<ArtistaLista[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
+  const { user, fetchUser } = useAuth();
+  const [selectedSpotId, setSelectedSpotId] = useState<number | null>(null);
+  const idArtista = user?.id_artista;
 
-  const loadTopArtists = useCallback(async () => {
-    try {
-      const artistas = await listarArtistas();
-      setPopularArtists(
-        artistas
-          .filter((a) => a.total_seguidores > 0)
-          .sort((a, b) => b.total_seguidores - a.total_seguidores)
-          .slice(0, 3),
-      );
-    } catch {
-      setPopularArtists([]);
-    }
-  }, []);
+  const obter = useCallback(async () => {
+    const [spots, artistas, reservas] = await Promise.all([
+      listarSpots(),
+      listarArtistas(),
+      idArtista ? listarReservas({ id_artista: idArtista }, { canceladas: true }) : [],
+    ]);
+    const populares = artistas
+      .filter((a) => a.total_seguidores > 0)
+      .sort((a, b) => b.total_seguidores - a.total_seguidores)
+      .slice(0, 3);
+    return { spots, populares, reservas };
+  }, [idArtista]);
 
-  useEffect(() => {
-    void loadTopArtists();
-  }, [loadTopArtists]);
+  const { dados, erro, aCarregar, aAtualizar, atualizar } = useDados(
+    obter,
+    { spots: [] as Spot[], populares: [] as ArtistaLista[], reservas: [] as Reserva[] },
+    'Não foi possível carregar os spots.',
+  );
+  const popularArtists = dados.populares;
+  const avisos =
+    user?.artista && !aCarregar
+      ? criarAvisos(user.artista, user.id_utilizador, dados.reservas)
+      : [];
 
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await loadTopArtists();
-    setRefreshing(false);
-  };
+  // O estado da licença vem no perfil, que também pode ter mudado.
+  // A Autarquia pode ter decidido a licença entretanto.
+  useFocusEffect(
+    useCallback(() => {
+      void fetchUser();
+    }, [fetchUser]),
+  );
+
+  const onRefresh = () => void Promise.all([atualizar(), fetchUser()]);
 
   const canBookSpots = user?.tipo === 'artista' || user?.tipo === 'admin';
 
   return (
-    <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh}>
+    <ScreenWrapper refreshing={aAtualizar} onRefresh={onRefresh}>
       <AppHeader
         title="SpotLight"
         subtitle={user ? `Olá, ${user.nome_utilizador}` : undefined}
       />
 
-      {/* Hero Banner */}
+      <AvisosList avisos={avisos} />
+
       <View style={styles.heroWrap}>
         <ImageBackground
           source={{
@@ -99,7 +118,6 @@ export function HomeScreen({ navigation }: Props) {
         </ImageBackground>
       </View>
 
-      {/* Problem Cards */}
       <Text style={[styles.sectionTitle, { color: palette.accent }]}>
         Everyone shares the city. No one shares the system.
       </Text>
@@ -126,11 +144,20 @@ export function HomeScreen({ navigation }: Props) {
         ))}
       </View>
 
-      {/* Spots Map */}
       <Text style={[styles.sectionTitle, { color: palette.accent }]}>Spots Map</Text>
-      <SpotMapCard />
+      <SpotMapCard
+        spots={dados.spots}
+        loading={aCarregar}
+        error={erro}
+        selectedId={selectedSpotId}
+        onSpotSelected={setSelectedSpotId}
+        onReservar={
+          user?.tipo === 'artista'
+            ? (id_spot) => navigation.navigate('Spots', { id_spot })
+            : undefined
+        }
+      />
 
-      {/* Popular Artists */}
       <Text style={[styles.sectionTitle, { color: palette.accent, marginTop: 22 }]}>
         Most Popular Artists
       </Text>
@@ -141,8 +168,16 @@ export function HomeScreen({ navigation }: Props) {
       ) : (
         <View style={styles.artistList}>
           {popularArtists.map((artist) => (
-            <View
+            <Pressable
               key={artist.id_artista}
+              onPress={() =>
+                navigation.navigate('ArtistReservations', {
+                  id_artista: artist.id_artista,
+                  artistName: artist.nome_utilizador,
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel={`Ver reservas de ${artist.nome_utilizador}`}
               style={[
                 styles.artistCard,
                 {
@@ -155,12 +190,11 @@ export function HomeScreen({ navigation }: Props) {
               <Text style={[styles.artistFollowers, { color: palette.textSecondary }]}>
                 {artist.total_seguidores.toLocaleString()} followers
               </Text>
-            </View>
+            </Pressable>
           ))}
         </View>
       )}
 
-      {/* Call to Action -> Ocorrências */}
       <View
         style={[
           styles.ctaCard,

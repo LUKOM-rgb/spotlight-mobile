@@ -1,16 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Region } from 'react-native-maps';
-import { listarSpots } from '../api/spotlight';
 import { useTheme } from '../context/ThemeContext';
 import { Spot } from '../types/models';
-import { mensagemDeErro } from '../utils/errors';
 import { getSpotStatus } from '../utils/formatters';
+import { BotaoAcao } from './BotaoAcao';
 
 interface SpotMapCardProps {
-  onSpotSelected?: (spotId: number | null) => void;
-  spotsOverride?: Spot[];
+  spots: Spot[];
+  loading?: boolean;
+  error?: string;
+  selectedId: number | null;
+  onSpotSelected: (spotId: number | null) => void;
+  onReservar?: (spotId: number) => void;
 }
 
 const PORTO_REGION: Region = {
@@ -20,68 +23,39 @@ const PORTO_REGION: Region = {
   longitudeDelta: 0.045,
 };
 
-export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps) {
+export function SpotMapCard({
+  spots,
+  loading = false,
+  error = '',
+  selectedId,
+  onSpotSelected,
+  onReservar,
+}: SpotMapCardProps) {
   const { palette } = useTheme();
   const mapRef = useRef<MapView | null>(null);
-  const [spots, setSpots] = useState<Spot[]>(spotsOverride ?? []);
-  const [selectedSpot, setSelectedSpot] = useState<Spot | null>(null);
-  const [loading, setLoading] = useState(!spotsOverride);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (spotsOverride) {
-      setSpots(spotsOverride);
-      setLoading(false);
-      return;
-    }
-
-    let mounted = true;
-    async function loadSpots() {
-      try {
-        setLoading(true);
-        setError('');
-        const response = await listarSpots();
-        if (mounted) {
-          setSpots(response);
-        }
-      } catch (err) {
-        if (mounted) {
-          setError(mensagemDeErro(err, 'Não foi possível carregar os spots.'));
-        }
-      } finally {
-        if (mounted) {
-          setLoading(false);
-        }
-      }
-    }
-    void loadSpots();
-    return () => {
-      mounted = false;
-    };
-  }, [spotsOverride]);
+  const selectedSpot = spots.find((s) => s.id_spot === selectedId);
 
   const validSpots = spots.filter(
     (s) => Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)),
   );
 
-  const handleSelectSpot = (spot: Spot) => {
-    setSelectedSpot(spot);
-    onSpotSelected?.(spot.id_spot);
+  const latitude = selectedSpot?.latitude;
+  const longitude = selectedSpot?.longitude;
+
+  useEffect(() => {
+    if (latitude === undefined || longitude === undefined) return;
     mapRef.current?.animateToRegion(
       {
-        latitude: Number(spot.latitude),
-        longitude: Number(spot.longitude),
+        latitude: Number(latitude),
+        longitude: Number(longitude),
         latitudeDelta: 0.015,
         longitudeDelta: 0.015,
       },
       350,
     );
-  };
+  }, [latitude, longitude]);
 
-  const handleClearSelection = () => {
-    setSelectedSpot(null);
-    onSpotSelected?.(null);
-  };
+  const centro = selectedSpot ?? validSpots[0];
 
   return (
     <View
@@ -111,10 +85,10 @@ export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps)
             ref={mapRef}
             style={styles.map}
             initialRegion={
-              validSpots.length > 0
+              centro
                 ? {
-                    latitude: Number(validSpots[0].latitude),
-                    longitude: Number(validSpots[0].longitude),
+                    latitude: Number(centro.latitude),
+                    longitude: Number(centro.longitude),
                     latitudeDelta: 0.045,
                     longitudeDelta: 0.045,
                   }
@@ -133,7 +107,7 @@ export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps)
                   title={`Spot #${spot.id_spot}`}
                   description={spot.localizacao}
                   pinColor={isSelected ? '#0B2027' : '#40798C'}
-                  onPress={() => handleSelectSpot(spot)}
+                  onPress={() => onSpotSelected(spot.id_spot)}
                 />
               );
             })}
@@ -152,7 +126,7 @@ export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps)
             return (
               <Pressable
                 key={spot.id_spot}
-                onPress={() => handleSelectSpot(spot)}
+                onPress={() => onSpotSelected(spot.id_spot)}
                 style={[
                   styles.pill,
                   {
@@ -196,7 +170,8 @@ export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps)
               Spot #{selectedSpot.id_spot}
             </Text>
             <Pressable
-              onPress={handleClearSelection}
+              onPress={() => onSpotSelected(null)}
+              accessibilityLabel="Fechar detalhes do spot"
               style={[styles.closeBtn, { backgroundColor: palette.card }]}
             >
               <Ionicons name="close" size={16} color={palette.textMuted} />
@@ -226,6 +201,12 @@ export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps)
               {selectedSpot.abertura.slice(0, 5)} - {selectedSpot.fecho.slice(0, 5)}
             </Text>
           </View>
+          {onReservar ? (
+            <BotaoAcao
+              label="Reservar este spot"
+              onPress={() => onReservar(selectedSpot.id_spot)}
+            />
+          ) : null}
         </View>
       ) : null}
     </View>

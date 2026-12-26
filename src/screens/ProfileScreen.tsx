@@ -1,173 +1,70 @@
 import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import { CompositeScreenProps } from '@react-navigation/native';
+import { CompositeScreenProps, useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
-import {
-  atualizarPerfil,
-  deixarDeSeguir,
-  listarArtistas,
-  listarCategorias,
-  pedirLicenca,
-} from '../api/spotlight';
-import { Alerta } from '../components/Alerta';
+import { deixarDeSeguir, listarArtistas, listarCategorias } from '../api/spotlight';
 import { AppHeader } from '../components/AppHeader';
-import { DateTimeField } from '../components/DateTimeField';
+import { AlterarPassword } from '../components/perfil/AlterarPassword';
+import { DadosPessoais } from '../components/perfil/DadosPessoais';
+import { LicencaCard } from '../components/perfil/LicencaCard';
 import { ScreenWrapper } from '../components/ScreenWrapper';
-import { SelectModal, SelectOption } from '../components/SelectModal';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useDados } from '../hooks/useDados';
 import { MainTabParamList, RootStackParamList } from '../navigation/types';
-import { ArtistaLista, Categoria, EstadoLicenca } from '../types/models';
+import { ArtistaLista, Categoria } from '../types/models';
 import { mensagemDeErro } from '../utils/errors';
-import { formatDatePt } from '../utils/formatters';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Profile'>,
   NativeStackScreenProps<RootStackParamList>
 >;
 
-const ESTADOS_LICENCA: Record<EstadoLicenca, string> = {
-  pendente: 'A aguardar aprovação da Autarquia',
-  aprovada: 'Aprovada: podes reservar',
-  rejeitada: 'Rejeitada',
-  revogada: 'Revogada',
-};
+const VAZIO = { categorias: [] as Categoria[], seguidos: [] as ArtistaLista[] };
+
+async function obterDados(): Promise<typeof VAZIO> {
+  const [categorias, artistas] = await Promise.all([
+    listarCategorias({ inativas: true }),
+    listarArtistas(),
+  ]);
+  return { categorias, seguidos: artistas.filter((a) => a.a_seguir) };
+}
 
 export function ProfileScreen({ navigation }: Props) {
-  const { user, fetchUser, changeEmail, logout } = useAuth();
+  const { user, fetchUser, logout } = useAuth();
   const { palette, isDark, setDarkMode } = useTheme();
 
-  const [nomeUtilizador, setNomeUtilizador] = useState('');
-  const [email, setEmail] = useState('');
-  const [numeroTelemovel, setNumeroTelemovel] = useState('');
-  const [profileMsg, setProfileMsg] = useState('');
-  const [profileIsError, setProfileIsError] = useState(false);
-  const [savingProfile, setSavingProfile] = useState(false);
+  const { dados, setDados, erro, aAtualizar, atualizar } = useDados(obterDados, VAZIO);
+  const { categorias, seguidos: followedArtists } = dados;
 
-  const [numeroLicenca, setNumeroLicenca] = useState('');
-  const [validadeLicenca, setValidadeLicenca] = useState('');
-  const [categoriaId, setCategoriaId] = useState<number | null>(null);
-  const [artistMsg, setArtistMsg] = useState('');
-  const [artistIsError, setArtistIsError] = useState(false);
-  const [savingArtist, setSavingArtist] = useState(false);
-
-  const [categories, setCategories] = useState<Categoria[]>([]);
-  const [followedArtists, setFollowedArtists] = useState<ArtistaLista[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
-
-  useEffect(() => {
-    if (user) {
-      setNomeUtilizador(user.nome_utilizador || '');
-      setEmail(user.email || '');
-      setNumeroTelemovel(user.numero_telemovel || '');
-    }
-  }, [user]);
-
-  const loadExtraData = useCallback(async () => {
-    try {
-      const [categorias, artistas] = await Promise.all([listarCategorias(), listarArtistas()]);
-      setCategories(categorias);
-      setFollowedArtists(artistas.filter((a) => a.a_seguir));
-    } catch {
-      // Silenciar erro secundário
-    }
-  }, []);
-
-  useEffect(() => {
-    if (user) {
-      void loadExtraData();
-    }
-  }, [user, loadExtraData]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await Promise.all([fetchUser(), loadExtraData()]);
-    setRefreshing(false);
-  };
-
-  const categoryOptions = useMemo<SelectOption<number>[]>(
-    () =>
-      categories.map((c) => ({
-        label: c.nome_categoria,
-        value: c.categoria_id,
-      })),
-    [categories],
+  // A Autarquia pode ter decidido a licença entretanto.
+  useFocusEffect(
+    useCallback(() => {
+      void fetchUser();
+    }, [fetchUser]),
   );
 
-  const getCategoryName = (catId?: number) => {
-    if (!catId) return 'N/A';
-    const found = categories.find((c) => c.categoria_id === catId);
-    return found ? found.nome_categoria : 'N/A';
-  };
+  const onRefresh = () => void Promise.all([fetchUser(), atualizar()]);
 
-  const handleSaveProfile = async () => {
-    if (!user) return;
-    const telemovel = numeroTelemovel.trim();
-    const novoEmail = email.trim().toLowerCase();
-    try {
-      setProfileMsg('');
-      setProfileIsError(false);
-      setSavingProfile(true);
-      await atualizarPerfil(user.id_utilizador, {
-        nome_utilizador: nomeUtilizador.trim(),
-        numero_telemovel: telemovel || null,
-      });
-      const porConfirmar = novoEmail !== user.email && (await changeEmail(novoEmail));
-      await fetchUser();
-      setProfileMsg(
-        porConfirmar
-          ? 'Perfil atualizado. O email só muda depois de abrires o link de confirmação.'
-          : 'Perfil atualizado com sucesso!',
-      );
-    } catch (err) {
-      setProfileIsError(true);
-      setProfileMsg(mensagemDeErro(err, 'Erro ao atualizar perfil.'));
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const handleUpgradeArtist = async () => {
-    if (!numeroLicenca.trim() || !validadeLicenca || !categoriaId) {
-      setArtistIsError(true);
-      setArtistMsg('Preenche o número da licença, validade e categoria.');
-      return;
-    }
-
-    try {
-      setArtistMsg('');
-      setArtistIsError(false);
-      setSavingArtist(true);
-      await pedirLicenca({
-        numero_licenca: numeroLicenca.trim(),
-        validade_licenca: validadeLicenca,
-        categoria_id: categoriaId,
-      });
-      setArtistMsg('Pedido enviado. Podes reservar quando a Autarquia aprovar a tua licença.');
-      await fetchUser();
-    } catch (err) {
-      setArtistIsError(true);
-      setArtistMsg(mensagemDeErro(err, 'Erro ao submeter pedido.'));
-    } finally {
-      setSavingArtist(false);
-    }
-  };
+  const getCategoryName = (id: number) =>
+    categorias.find((c) => c.categoria_id === id)?.nome_categoria ?? 'N/A';
 
   const handleUnfollow = async (artistId: number) => {
     try {
       await deixarDeSeguir(artistId);
-      setFollowedArtists((prev) => prev.filter((a) => a.id_artista !== artistId));
+      setDados((prev) => ({
+        ...prev,
+        seguidos: prev.seguidos.filter((a) => a.id_artista !== artistId),
+      }));
     } catch (err) {
       Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível deixar de seguir.'));
     }
@@ -180,10 +77,8 @@ export function ProfileScreen({ navigation }: Props) {
     ]);
   };
 
-  const licenca = user?.artista;
-
   return (
-    <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh} keyboardAware>
+    <ScreenWrapper refreshing={aAtualizar} onRefresh={onRefresh} keyboardAware>
       <AppHeader
         title="O Meu Perfil"
         subtitle={user?.tipo ? `Cargo: ${user.tipo.toUpperCase()}` : undefined}
@@ -198,7 +93,6 @@ export function ProfileScreen({ navigation }: Props) {
         }
       />
 
-      {/* Acesso rápido ao Painel Admin */}
       {user?.tipo === 'admin' ? (
         <Pressable
           onPress={() => navigation.navigate('AdminPanel')}
@@ -217,7 +111,6 @@ export function ProfileScreen({ navigation }: Props) {
         </Pressable>
       ) : null}
 
-      {/* Dados Pessoais */}
       <View
         style={[
           styles.card,
@@ -226,182 +119,13 @@ export function ProfileScreen({ navigation }: Props) {
       >
         <Text style={[styles.cardTitle, { color: palette.text }]}>Dados Pessoais</Text>
 
-        <Alerta texto={profileMsg} tipo={profileIsError ? 'erro' : 'sucesso'} />
-
-        <View style={styles.field}>
-          <Text style={[styles.label, { color: palette.textSecondary }]}>
-            Nome de Utilizador:
-          </Text>
-          <TextInput
-            value={nomeUtilizador}
-            onChangeText={setNomeUtilizador}
-            style={[
-              styles.input,
-              {
-                backgroundColor: palette.inputBg,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-        </View>
-
-        <View style={styles.field}>
-          <Text style={[styles.label, { color: palette.textSecondary }]}>E-mail:</Text>
-          <TextInput
-            value={email}
-            onChangeText={setEmail}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            style={[
-              styles.input,
-              {
-                backgroundColor: palette.inputBg,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-        </View>
-
-        <View style={styles.field}>
-          <Text style={[styles.label, { color: palette.textSecondary }]}>Telemóvel:</Text>
-          <TextInput
-            value={numeroTelemovel}
-            onChangeText={setNumeroTelemovel}
-            keyboardType="phone-pad"
-            maxLength={9}
-            style={[
-              styles.input,
-              {
-                backgroundColor: palette.inputBg,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-        </View>
-
-        <Pressable
-          onPress={handleSaveProfile}
-          disabled={savingProfile}
-          style={[
-            styles.primaryBtn,
-            { backgroundColor: palette.action, opacity: savingProfile ? 0.6 : 1 },
-          ]}
-        >
-          {savingProfile ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
-          ) : (
-            <Text style={styles.primaryBtnText}>Guardar Alterações</Text>
-          )}
-        </Pressable>
+        {user ? <DadosPessoais key={user.id_utilizador} user={user} /> : null}
       </View>
 
-      {/* Estado da licença */}
-      {licenca ? (
-        <View
-          style={[styles.card, { backgroundColor: palette.card, borderColor: palette.action }]}
-        >
-          <Text style={[styles.cardTitle, { color: palette.text }]}>A minha licença</Text>
-          <Alerta texto={artistIsError ? '' : artistMsg} tipo="sucesso" />
-          {[
-            { label: 'Número', valor: licenca.numero_licenca },
-            { label: 'Válida até', valor: formatDatePt(licenca.validade_licenca) },
-            { label: 'Estado', valor: ESTADOS_LICENCA[licenca.estado_licenca] },
-            { label: 'Motivo', valor: licenca.motivo_estado },
-          ]
-            .filter(({ valor }) => valor)
-            .map(({ label, valor }) => (
-              <View key={label} style={styles.field}>
-                <Text style={[styles.licencaLabel, { color: palette.textSecondary }]}>{label}</Text>
-                <Text
-                  style={{
-                    color: label === 'Estado' ? palette.tealText : palette.text,
-                    fontSize: 14,
-                  }}
-                >
-                  {valor}
-                </Text>
-              </View>
-            ))}
-        </View>
+      {user && user.tipo !== 'admin' ? (
+        <LicencaCard licenca={user.artista ?? null} categorias={categorias} />
       ) : null}
 
-      {/* Promover a Artista */}
-      {user?.tipo === 'utilizador' ? (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.card, borderColor: palette.action },
-          ]}
-        >
-          <Text style={[styles.upgradeTitle, { color: palette.tealText }]}>
-            Queres atuar nas ruas?
-          </Text>
-          <Text style={[styles.upgradeSub, { color: palette.textMuted }]}>
-            Regista a tua licença para te tornares um Artista Oficial Spotlight.
-          </Text>
-
-          <Alerta texto={artistMsg} tipo={artistIsError ? 'erro' : 'sucesso'} />
-
-          <View style={styles.field}>
-            <Text style={[styles.label, { color: palette.textSecondary }]}>
-              Número da Licença:
-            </Text>
-            <TextInput
-              value={numeroLicenca}
-              onChangeText={setNumeroLicenca}
-              placeholder="Ex: LIC-12345"
-              placeholderTextColor={palette.textMuted}
-              autoCapitalize="characters"
-              style={[
-                styles.input,
-                {
-                  backgroundColor: palette.inputBg,
-                  borderColor: palette.border,
-                  color: palette.text,
-                },
-              ]}
-            />
-            <Text style={[styles.helper, { color: palette.textMuted }]}>
-              A licença deve começar obrigatoriamente por &apos;LIC-&apos;
-            </Text>
-          </View>
-
-          <DateTimeField
-            label="Validade da Licença:"
-            mode="date"
-            value={validadeLicenca}
-            onChange={setValidadeLicenca}
-          />
-
-          <SelectModal
-            label="Categoria de Atuação:"
-            placeholder="Seleciona uma categoria..."
-            options={categoryOptions}
-            selectedValue={categoriaId}
-            onSelect={setCategoriaId}
-          />
-
-          <Pressable
-            onPress={handleUpgradeArtist}
-            disabled={savingArtist}
-            style={[
-              styles.primaryBtn,
-              { backgroundColor: palette.action, opacity: savingArtist ? 0.6 : 1 },
-            ]}
-          >
-            {savingArtist ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <Text style={styles.primaryBtnText}>Tornar-me Artista</Text>
-            )}
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* Artistas Seguidos */}
       <View
         style={[
           styles.card,
@@ -410,7 +134,9 @@ export function ProfileScreen({ navigation }: Props) {
       >
         <Text style={[styles.cardTitle, { color: palette.text }]}>Artistas que Segues</Text>
 
-        {followedArtists.length === 0 ? (
+        {erro ? (
+          <Text style={{ color: palette.danger, fontSize: 13 }}>{erro}</Text>
+        ) : followedArtists.length === 0 ? (
           <View style={[styles.emptyBox, { backgroundColor: palette.surfaceMuted }]}>
             <Text style={{ color: palette.textMuted, fontSize: 13 }}>
               Ainda não segues nenhum artista. Explora a lista de artistas para acompanhares os
@@ -456,7 +182,13 @@ export function ProfileScreen({ navigation }: Props) {
         )}
       </View>
 
-      {/* Preferências */}
+      <View
+        style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}
+      >
+        <Text style={[styles.cardTitle, { color: palette.text }]}>Alterar Password</Text>
+        <AlterarPassword />
+      </View>
+
       <View
         style={[
           styles.card,
@@ -531,47 +263,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginBottom: 14,
   },
-  upgradeTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginBottom: 4,
-  },
-  upgradeSub: {
-    fontSize: 13,
-    textAlign: 'center',
-    marginBottom: 14,
-  },
-  field: {
-    marginBottom: 12,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 6,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-  },
-  helper: {
-    fontSize: 11,
-    marginTop: 4,
-  },
-  primaryBtn: {
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  primaryBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
-  },
   emptyBox: {
     padding: 14,
     borderRadius: 10,
@@ -606,11 +297,6 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  licencaLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 2,
   },
   switchRow: {
     flexDirection: 'row',

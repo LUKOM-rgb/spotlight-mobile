@@ -24,7 +24,12 @@ function resultado<T>({ data, error }: { data: unknown; error: unknown }): T {
 
 export async function obterPerfil(authId: string): Promise<Utilizador> {
   const perfil = resultado<Utilizador | null>(
-    await supabase.from('utilizador').select('*, artista(*)').eq('auth_id', authId).maybeSingle(),
+    // utilizador e artista também se ligam através de seguidor: é preciso dizer qual a relação.
+    await supabase
+      .from('utilizador')
+      .select('*, artista!utilizador_id_artista_fkey(*)')
+      .eq('auth_id', authId)
+      .maybeSingle(),
   );
   if (!perfil) throw new Error('Esta conta não tem perfil no SpotLight.');
   return perfil;
@@ -96,9 +101,26 @@ export async function deixarDeSeguir(idArtista: number): Promise<void> {
 
 // ---- Spots, categorias e regras
 
-export async function listarCategorias(): Promise<Categoria[]> {
-  return resultado(
-    await supabase.from('categoria').select('*').eq('ativa', true).order('categoria_id'),
+export async function listarCategorias({ inativas = false } = {}): Promise<Categoria[]> {
+  const pedido = supabase.from('categoria').select('*').order('categoria_id');
+  return resultado(await (inativas ? pedido : pedido.eq('ativa', true)));
+}
+
+export async function criarCategoria(nome: string): Promise<void> {
+  resultado(await supabase.from('categoria').insert({ nome_categoria: nome }));
+}
+
+export async function atualizarCategoria(
+  idCategoria: number,
+  dados: Partial<Pick<Categoria, 'nome_categoria' | 'ativa'>>,
+): Promise<void> {
+  resultado(
+    await supabase
+      .from('categoria')
+      .update(dados)
+      .eq('categoria_id', idCategoria)
+      .select()
+      .single(),
   );
 }
 
@@ -187,12 +209,13 @@ export async function guardarRegrasSpot(idSpot: number, regras: RegrasSpot): Pro
 
 export async function listarReservas(
   filtro: { id_artista?: number; id_spot?: number; data_evento?: string } = {},
+  { canceladas = false } = {},
 ): Promise<Reserva[]> {
   return resultado(
     await supabase
       .from('reserva')
       .select('*')
-      .match({ estado: 'ativa', ...filtro })
+      .match(canceladas ? filtro : { estado: 'ativa', ...filtro })
       .order('data_evento')
       .order('hora_inicio'),
   );
@@ -236,10 +259,20 @@ export async function cancelarReserva(idReserva: number, motivo?: string): Promi
 
 // ---- Ocorrências
 
-export async function listarOcorrencias(): Promise<Ocorrencia[]> {
+export async function listarOcorrencias(
+  filtro: { id_utilizador?: number } = {},
+): Promise<Ocorrencia[]> {
   return resultado(
-    await supabase.from('ocorrencia').select('*').order('id_ocorrencia', { ascending: false }),
+    await supabase
+      .from('ocorrencia')
+      .select('*')
+      .match(filtro)
+      .order('id_ocorrencia', { ascending: false }),
   );
+}
+
+export async function removerOcorrencia(idOcorrencia: number): Promise<void> {
+  resultado(await supabase.from('ocorrencia').delete().eq('id_ocorrencia', idOcorrencia));
 }
 
 // O autor e o local são preenchidos pela base de dados.

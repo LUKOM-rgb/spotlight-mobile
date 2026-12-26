@@ -4,6 +4,7 @@ import { DefaultTheme, NavigationContainer, Theme } from '@react-navigation/nati
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { AdminPanelScreen } from '../screens/AdminPanelScreen';
@@ -22,6 +23,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 
 function MainTabs() {
+  const { bottom } = useSafeAreaInsets();
   const { palette } = useTheme();
   const { user } = useAuth();
   const canAccessSpots = user?.tipo === 'artista' || user?.tipo === 'admin';
@@ -35,9 +37,9 @@ function MainTabs() {
         tabBarStyle: {
           backgroundColor: palette.tabBar,
           borderTopColor: palette.border,
-          height: 62,
-          paddingBottom: 8,
-          paddingTop: 6,
+          height: 64 + bottom,
+          paddingBottom: 6 + bottom,
+          paddingTop: 4,
         },
         tabBarLabelStyle: {
           fontSize: 11,

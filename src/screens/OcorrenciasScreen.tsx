@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -9,16 +9,22 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { listarSpots, registarOcorrencia } from '../api/spotlight';
+import { listarOcorrencias, listarSpots, registarOcorrencia } from '../api/spotlight';
+import { Alerta } from '../components/Alerta';
 import { AppHeader } from '../components/AppHeader';
 import { DateTimeField } from '../components/DateTimeField';
+import { EstadoOcorrenciaBadge } from '../components/EstadoOcorrenciaBadge';
+import { Pagination } from '../components/Pagination';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { SelectModal, SelectOption } from '../components/SelectModal';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useDados } from '../hooks/useDados';
+import { usePaginacao } from '../hooks/usePaginacao';
 import { MainTabParamList } from '../navigation/types';
-import { Spot } from '../types/models';
+import { Ocorrencia, Spot } from '../types/models';
 import { mensagemDeErro } from '../utils/errors';
+import { formatDatePt, formatIsoDate } from '../utils/formatters';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Ocorrencias'>;
 
@@ -26,7 +32,6 @@ export function OcorrenciasScreen(_props: Props) {
   const { palette } = useTheme();
   const { user } = useAuth();
 
-  const [spotsList, setSpotsList] = useState<Spot[]>([]);
   const [selectedSpotId, setSelectedSpotId] = useState<number | null>(null);
   const [dataOcorrencia, setDataOcorrencia] = useState('');
   const [horaOcorrencia, setHoraOcorrencia] = useState('');
@@ -35,17 +40,21 @@ export function OcorrenciasScreen(_props: Props) {
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
-  const loadSpots = useCallback(async () => {
-    try {
-      setSpotsList(await listarSpots());
-    } catch (err) {
-      setErrorMessage(mensagemDeErro(err, 'Não foi possível carregar os spots.'));
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadSpots();
-  }, [loadSpots]);
+  const idUtilizador = user?.id_utilizador;
+  const obter = useCallback(async () => {
+    const [spots, minhas] = await Promise.all([
+      listarSpots(),
+      idUtilizador ? listarOcorrencias({ id_utilizador: idUtilizador }) : [],
+    ]);
+    return { spots, minhas };
+  }, [idUtilizador]);
+  const { dados, erro, aAtualizar, atualizar, recarregar } = useDados(
+    obter,
+    { spots: [] as Spot[], minhas: [] as Ocorrencia[] },
+    'Não foi possível carregar os spots e as tuas ocorrências.',
+  );
+  const spotsList = dados.spots;
+  const pagina = usePaginacao(dados.minhas, 5);
 
   const spotOptions = useMemo<SelectOption<number>[]>(
     () =>
@@ -77,6 +86,10 @@ export function OcorrenciasScreen(_props: Props) {
       setErrorMessage('A data da ocorrência é obrigatória.');
       return;
     }
+    if (dataOcorrencia > formatIsoDate(new Date())) {
+      setErrorMessage('A data da ocorrência não pode ser no futuro.');
+      return;
+    }
     if (!horaOcorrencia) {
       setErrorMessage('A hora da ocorrência é obrigatória.');
       return;
@@ -91,11 +104,10 @@ export function OcorrenciasScreen(_props: Props) {
         descricao_ocorrencia: descricao.trim() || 'Sem descrição',
       });
 
+      resetForm();
       setSuccessMessage('Ocorrência registada com sucesso!');
-      setSelectedSpotId(null);
-      setDataOcorrencia('');
-      setHoraOcorrencia('');
-      setDescricao('');
+      pagina.setPagina(1);
+      await recarregar();
     } catch (err) {
       setErrorMessage(
         mensagemDeErro(err, 'Erro ao registar a ocorrência.'),
@@ -106,36 +118,13 @@ export function OcorrenciasScreen(_props: Props) {
   };
 
   return (
-    <ScreenWrapper keyboardAware>
+    <ScreenWrapper keyboardAware refreshing={aAtualizar} onRefresh={() => void atualizar()}>
       <AppHeader title="Ocorrências" />
 
       <Text style={[styles.heading, { color: palette.primary }]}>REGISTO DE OCORRÊNCIA</Text>
 
-      {successMessage ? (
-        <View
-          style={[
-            styles.alert,
-            { backgroundColor: palette.successSoft, borderColor: palette.success },
-          ]}
-        >
-          <Text style={{ color: palette.success, fontSize: 13, fontWeight: '600' }}>
-            {successMessage}
-          </Text>
-        </View>
-      ) : null}
-
-      {errorMessage ? (
-        <View
-          style={[
-            styles.alert,
-            { backgroundColor: palette.dangerSoft, borderColor: palette.danger },
-          ]}
-        >
-          <Text style={{ color: palette.danger, fontSize: 13, fontWeight: '600' }}>
-            {errorMessage}
-          </Text>
-        </View>
-      ) : null}
+      <Alerta texto={successMessage} tipo="sucesso" />
+      <Alerta texto={errorMessage || erro} />
 
       <View
         style={[
@@ -245,6 +234,29 @@ export function OcorrenciasScreen(_props: Props) {
           </Pressable>
         </View>
       </View>
+
+      <Text style={[styles.subheading, { color: palette.text }]}>As minhas ocorrências</Text>
+      {dados.minhas.length === 0 ? (
+        <Text style={{ color: palette.textMuted, fontSize: 13 }}>
+          Ainda não registaste nenhuma ocorrência.
+        </Text>
+      ) : null}
+      {pagina.itens.map((oc) => (
+        <View
+          key={oc.id_ocorrencia}
+          style={[styles.item, { backgroundColor: palette.card, borderColor: palette.border }]}
+        >
+          <Text style={{ color: palette.text, fontSize: 14, fontWeight: '700' }}>
+            {oc.descricao_ocorrencia || 'Sem descrição'}
+          </Text>
+          <Text style={{ color: palette.textMuted, fontSize: 12 }}>
+            {oc.local_ocorrencia} · {formatDatePt(oc.data_ocorrencia)} às{' '}
+            {oc.hora_ocorrencia.slice(0, 5)}
+          </Text>
+          <EstadoOcorrenciaBadge estado={oc.estado_ocorrencia} />
+        </View>
+      ))}
+      <Pagination page={pagina.pagina} total={pagina.total} onChange={pagina.setPagina} />
     </ScreenWrapper>
   );
 }
@@ -257,12 +269,8 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 14,
   },
-  alert: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 14,
-  },
+  subheading: { fontSize: 17, fontWeight: '700', marginTop: 24, marginBottom: 12 },
+  item: { borderRadius: 14, borderWidth: 1, padding: 14, gap: 6, marginBottom: 10 },
   card: {
     borderRadius: 16,
     borderWidth: 1,

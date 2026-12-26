@@ -1,59 +1,30 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { listarSpots } from '../api/spotlight';
 import { useTheme } from '../context/ThemeContext';
 import { Spot } from '../types/models';
-import { mensagemDeErro } from '../utils/errors';
 import { getSpotStatus } from '../utils/formatters';
+import { BotaoAcao } from './BotaoAcao';
 
 interface SpotMapCardProps {
-  onSpotSelected?: (spotId: number | null) => void;
-  spotsOverride?: Spot[];
+  spots: Spot[];
+  loading?: boolean;
+  error?: string;
+  selectedId: number | null;
+  onSpotSelected: (spotId: number | null) => void;
+  onReservar?: (spotId: number) => void;
 }
 
-export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps) {
+export function SpotMapCard({
+  spots,
+  loading = false,
+  error = '',
+  selectedId,
+  onSpotSelected,
+  onReservar,
+}: SpotMapCardProps) {
   const { palette } = useTheme();
-  const [spots, setSpots] = useState<Spot[]>(spotsOverride ?? []);
-  const [selectedSpot, setSelectedSpot] = useState<Spot | null>(null);
-  const [loading, setLoading] = useState(!spotsOverride);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (spotsOverride) {
-      setSpots(spotsOverride);
-      setLoading(false);
-      return;
-    }
-
-    let mounted = true;
-    async function loadSpots() {
-      try {
-        setLoading(true);
-        const response = await listarSpots();
-        if (mounted) {
-          setSpots(response);
-        }
-      } catch (err) {
-        if (mounted) {
-          setError(mensagemDeErro(err, 'Não foi possível carregar os spots.'));
-        }
-      } finally {
-        if (mounted) {
-          setLoading(false);
-        }
-      }
-    }
-    void loadSpots();
-    return () => {
-      mounted = false;
-    };
-  }, [spotsOverride]);
-
-  const handleSelect = (spot: Spot) => {
-    setSelectedSpot(spot);
-    onSpotSelected?.(spot.id_spot);
-  };
+  const selectedSpot = spots.find((s) => s.id_spot === selectedId);
 
   return (
     <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
@@ -71,7 +42,7 @@ export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps)
             return (
               <Pressable
                 key={spot.id_spot}
-                onPress={() => handleSelect(spot)}
+                onPress={() => onSpotSelected(spot.id_spot)}
                 style={[
                   styles.item,
                   {
@@ -92,6 +63,12 @@ export function SpotMapCard({ onSpotSelected, spotsOverride }: SpotMapCardProps)
               </Pressable>
             );
           })}
+          {selectedSpot && onReservar ? (
+            <BotaoAcao
+              label="Reservar este spot"
+              onPress={() => onReservar(selectedSpot.id_spot)}
+            />
+          ) : null}
         </View>
       )}
     </View>

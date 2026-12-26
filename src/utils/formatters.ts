@@ -2,7 +2,8 @@ import { Spot } from '../types/models';
 
 export function formatDatePt(dateStr?: string | null): string {
   if (!dateStr) return '—';
-  const parsed = new Date(dateStr);
+  // Uma data sem hora seria lida em UTC e podia mostrar o dia anterior.
+  const parsed = new Date(dateStr.length === 10 ? `${dateStr}T00:00:00` : dateStr);
   if (Number.isNaN(parsed.getTime())) return dateStr;
   return parsed.toLocaleDateString('pt-PT', {
     day: '2-digit',
@@ -29,6 +30,11 @@ export function timeToMinutes(timeStr: string): number {
   return h * 60 + m;
 }
 
+export function minutesToTime(total: number): string {
+  const h = String(Math.floor(total / 60)).padStart(2, '0');
+  return `${h}:${String(total % 60).padStart(2, '0')}`;
+}
+
 export function timeToHours(timeStr: string): number {
   const [h = 0, m = 0] = timeStr.split(':').map(Number);
   return h + m / 60;
@@ -46,11 +52,15 @@ export function getSpotStatus(spot: Spot): 'open' | 'closed' {
   const openingMinutes = timeToMinutes(spot.abertura);
   const closingMinutes = timeToMinutes(spot.fecho);
 
-  return currentMinutes >= openingMinutes && currentMinutes <= closingMinutes ? 'open' : 'closed';
+  return currentMinutes >= openingMinutes && currentMinutes < closingMinutes ? 'open' : 'closed';
 }
 
-export function isPastReservation(dataEvento: string, horaFim: string): boolean {
+export function isPastReservation(
+  dataEvento: string,
+  horaFim: string,
+  agora = new Date(),
+): boolean {
   const target = new Date(`${dataEvento}T${horaFim}`);
   if (Number.isNaN(target.getTime())) return false;
-  return target < new Date();
+  return target < agora;
 }

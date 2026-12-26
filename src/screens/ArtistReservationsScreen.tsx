@@ -1,13 +1,14 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, Text } from 'react-native';
+import React, { useCallback } from 'react';
+import { ActivityIndicator, StyleSheet, Text } from 'react-native';
 import { listarReservas } from '../api/spotlight';
+import { Alerta } from '../components/Alerta';
 import { ReservasList } from '../components/ReservasList';
 import { ScreenWrapper } from '../components/ScreenWrapper';
 import { useTheme } from '../context/ThemeContext';
+import { useDados } from '../hooks/useDados';
 import { RootStackParamList } from '../navigation/types';
 import { Reserva } from '../types/models';
-import { mensagemDeErro } from '../utils/errors';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ArtistReservations'>;
 
@@ -15,40 +16,24 @@ export function ArtistReservationsScreen({ route }: Props) {
   const { id_artista, artistName } = route.params;
   const { palette } = useTheme();
 
-  const [reservations, setReservations] = useState<Reserva[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const loadData = useCallback(async () => {
-    try {
-      setReservations(await listarReservas({ id_artista }));
-    } catch (err) {
-      Alert.alert('Erro', mensagemDeErro(err, 'Não foi possível carregar as reservas.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [id_artista]);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await loadData();
-    setRefreshing(false);
-  };
+  const obter = useCallback(() => listarReservas({ id_artista }), [id_artista]);
+  const { dados, erro, aCarregar, aAtualizar, atualizar } = useDados<Reserva[]>(
+    obter,
+    [],
+    'Não foi possível carregar as reservas.',
+  );
 
   return (
-    <ScreenWrapper refreshing={refreshing} onRefresh={onRefresh}>
+    <ScreenWrapper refreshing={aAtualizar} onRefresh={() => void atualizar()}>
       <Text style={[styles.heading, { color: palette.tealText }]}>
         Reservas de {artistName || `Artista #${id_artista}`}
       </Text>
 
-      {loading ? (
+      <Alerta texto={erro} />
+      {aCarregar ? (
         <ActivityIndicator size="large" color={palette.primary} style={{ marginTop: 28 }} />
       ) : (
-        <ReservasList reservations={reservations} />
+        <ReservasList reservations={dados} />
       )}
     </ScreenWrapper>
   );
