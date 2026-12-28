@@ -1,8 +1,8 @@
-# SpotLight Mobile
+# SpotLight - Mobile
 
 O **SpotLight** gere os locais de atuação (spots) dos artistas de rua: os artistas reservam spots, a Autarquia aprova licenças e define regras, e qualquer utilizador pode seguir artistas e registar ocorrências.
 
-Esta é a versão móvel do [projeto web SpotLight](https://github.com/LUKOM-rgb/project-spotlight).
+Esta é a versão web e original do projeto encontra-se em: https://github.com/LUKOM-rgb/project-spotlight.
 
 ## Funcionalidades
 
@@ -20,7 +20,7 @@ Esta é a versão móvel do [projeto web SpotLight](https://github.com/LUKOM-rgb
 - Consultar as reservas próximas, passadas e canceladas
 - Atualizar a licença e receber avisos sobre a licença e as reservas
 
-**Autarquia (administração)**
+**Autarquia (admin)**
 - Aprovar, rejeitar e revogar licenças
 - Gerir spots, regras, categorias, artistas e utilizadores
 - Tratar ocorrências e cancelar reservas, com indicação do motivo
@@ -37,35 +37,23 @@ Esta é a versão móvel do [projeto web SpotLight](https://github.com/LUKOM-rgb
 - [Node.js](https://nodejs.org/) 22.13 ou superior (versão LTS)
 - Um projeto [Supabase](https://supabase.com/)
 - Um telemóvel com a app **Expo Go** compatível com o SDK 58, na mesma rede Wi-Fi do computador
-
-## Instalação
-
+- Criar ficheiro .env e coloca-lo na pasta spotlight-mobile. Para assim podermos fazer a ligação com a nossa base de dados
 ```bash
-git clone https://github.com/LUKOM-rgb/spotlight-mobile.git
-cd spotlight-mobile
-npm install
+   EXPO_PUBLIC_SUPABASE_URL=https://jfrxhnoexgjpozwfgagb.supabase.co
+   EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_YaVNjRRBtOOXMEoRG3Zo-Q_k7GJi-yC
+```
+## Como executar
+
+1. 
+```bash
+   cd spotlight-mobile
+   npm install
+   npx expo start
 ```
 
-Depois, configura o Supabase.
-
-## Configuração do Supabase
-
-1. Num projeto Supabase vazio, executa `supabase/migrations/20261225000000_inicial.sql` no **SQL Editor**.
-2. Opcional: gera os dados antigos com `node supabase/gerar-dados.cjs <dump.sql>` e executa o `supabase/dados.sql` resultante. Tem dados pessoais e está fora do git.
-3. Cria um ficheiro `.env` com:
-   ```
-   EXPO_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
-   EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
-   ```
-
-Nunca uses aqui a `secret key` / `service_role`: tudo o que começa por `EXPO_PUBLIC_` fica visível na app.
-
-## Execução
-
-1. `npx expo start`
 2. Lê o QR Code com a app **Expo Go** (Android) ou com a câmara (iOS).
 
-As contas novas são sempre do tipo `utilizador`. Para criar a primeira conta da Autarquia, regista-a na app e executa no **SQL Editor** do Supabase:
+As contas novas são sempre do tipo `utilizador`. Para criar outra conta de admin, regista-a na app e executa no **SQL Editor** do Supabase:
 
 ```sql
 update public.utilizador set tipo = 'admin' where email = 'email-da-conta';
@@ -100,6 +88,6 @@ npx expo-doctor
   - `AdminPanelScreen.tsx`
 
 ## Equipa
-
-- Gonçalo Duarte
-- Lucas Silva
+- André Pinheiro 40240449
+- Gonçalo Duarte 40240223
+- Lucas Silva 40240224
